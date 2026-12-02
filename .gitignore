@@ -1,0 +1,38 @@
+# ── 本地数据：含真实对局、账号 ID 与可回溯的报告链接，不入库 ──
+data/*
+!data/.gitkeep
+
+# ── 构建产物 ──
+report.html
+web/data/dataset.json
+web/data/dataset-*.json
+web/data/index.json
+
+# ── 密钥 ──
+.env
+
+# ── 运行缓存（浏览器配置目录可达数百 MB）──
+.cache/
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# ── 会话工作区（记忆、截图、临时文件）──
+.workbuddy/
+
+# ── 并发分片的中间文件 ──
+_todo_*.csv
+mortal_results_w*.csv
+
+# ── 系统 ──
+.DS_Store
+Thumbs.db
+
+# ── 发布工具产物 ──
+*.genie

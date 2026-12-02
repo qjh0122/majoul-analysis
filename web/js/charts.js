@@ -1,0 +1,1319 @@
+/**
+ * 所有 ECharts 图表。
+ *
+ * 每个 render* 都是「拿筛选后的 rows，画一张图」，
+ * 不读取除 state.rooms 之外的全局状态。
+ */
+
+import { analyzedOnly, charts, computeSegments, computeStats, danLabel, danToLevel, fmt, mean, median, normCdf, quantile, rollingMean, roomName, spearman, state, stdev } from "./core.js";
+
+// 两个 #rrggbb 之间线性插值，用来按段位高低取连续的色阶
+function mixColor(from, to, t) {
+  const ch = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const a = ch(from);
+  const b = ch(to);
+  const v = a.map((x, i) => Math.round(x + (b[i] - x) * Math.max(0, Math.min(1, t))));
+  return `rgb(${v.join(",")})`;
+}
+
+export const baseGrid = { left: 46, right: 16, top: 24, bottom: 30 };
+
+export const axisStyle = {
+  axisLine: { lineStyle: { color: "#e4e3de" } },
+  axisTick: { show: false },
+  axisLabel: { color: "#8a8880", fontSize: 11 },
+  splitLine: { lineStyle: { color: "#f1f0ec" } },
+};
+
+export function ensureChart(id) {
+  const el = document.getElementById(id);
+  if (!el) return null;
+  if (!charts[id]) charts[id] = echarts.init(el, null, { renderer: "canvas" });
+  return charts[id];
+}
+
+/* ------------------------------ 图 1：顺位分布 ------------------------------ */
+
+export function renderRankChart(rows) {
+  const chart = ensureChart("chartRank");
+  if (!chart) return;
+  const s = computeStats(rows);
+  const labels = ["一位", "二位", "三位", "四位"];
+  const rates = s.counts.map((c) => (s.counts.reduce((a, b) => a + b, 0) ? (c / s.counts.reduce((a, b) => a + b, 0)) * 100 : 0));
+
+  const totalRanked = s.counts.reduce((a, b) => a + b, 0);
+  const rankHint = document.getElementById("rankHint");
+  if (rankHint) {
+    rankHint.textContent =
+      `分母 ${totalRanked} 局 · 基准线 25%` + (totalRanked && totalRanked < 20 ? " · 样本少，比例波动大" : "");
+  }
+  if (!totalRanked) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: "当前筛选条件下没有对局",
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    return;
+  }
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, bottom: 26 },
+      tooltip: { trigger: "axis", valueFormatter: (v) => `${v.toFixed(1)}%` },
+      xAxis: { type: "category", data: labels, ...axisStyle, splitLine: { show: false } },
+      yAxis: { type: "value", ...axisStyle, axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" } },
+      series: [
+        {
+          type: "bar",
+          data: rates.map((v) => ({ value: v, itemStyle: { color: v >= 25 ? "#1f6f5c" : "#8fae9f" } })),
+          barWidth: "46%",
+          label: { show: true, position: "top", formatter: ({ value }) => `${value.toFixed(1)}%`, fontSize: 11, color: "#5f5e5a" },
+          markLine: {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: "#b3372f", type: "dashed", width: 1 },
+            label: { formatter: "25% 基准", fontSize: 10, color: "#b3372f", position: "insideEndTop" },
+            data: [{ yAxis: 25 }],
+          },
+        },
+      ],
+    },
+    true
+  );
+}
+
+/* ------------------------- 图 2：滚动平均顺位 ------------------------- */
+
+// 窗口长度：20 局。少于这个数不足以谈「近期水平」，多于则对最近的状态反应太慢
+
+export const RANK_WINDOW = 20;
+// 连续 30 天以上没打对局时断开折线：中间那段没有观测，连起来会被读成「持续走平」
+
+export const GAP_MS = 30 * 864e5;
+
+export function renderRankTrend(rows) {
+  const chart = ensureChart("chartRankTrend");
+  if (!chart) return;
+
+  const asc = [...rows].reverse().filter((g) => g.rank >= 1 && g.rank <= 4);
+  if (asc.length < RANK_WINDOW) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: `样本不足（${asc.length} 局，至少需要 ${RANK_WINDOW} 局）`,
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    return;
+  }
+
+  // 滚动窗口按局数推进，横轴也用局序：用时间轴的话，密集期会被压成一团，
+  // 而稀疏期的几个点反而占掉大半宽度，等于把两种口径混在一起。
+  const points = [];
+  let prevT = null;
+  for (let i = RANK_WINDOW - 1; i < asc.length; i += 1) {
+    const window = asc.slice(i - RANK_WINDOW + 1, i + 1).map((g) => g.rank);
+    const avg = mean(window);
+    const sd = stdev(window);
+    const half = 1.96 * (sd / Math.sqrt(RANK_WINDOW));
+    const t = new Date(asc[i].startTime).getTime();
+    points.push({
+      i: i + 1,
+      t,
+      from: asc[i - RANK_WINDOW + 1].startTime,
+      date: asc[i].startTime,
+      mean: +avg.toFixed(3),
+      lo: +Math.max(1, avg - half).toFixed(3),
+      hi: +Math.min(4, avg + half).toFixed(3),
+      brk: prevT !== null && t - prevT > GAP_MS,
+    });
+    prevT = t;
+  }
+
+  // 断点处插入 null，把折线与置信带一起切开
+  const line = [];
+  const bandLo = [];
+  const bandHi = [];
+  points.forEach((p) => {
+    if (p.brk) {
+      line.push(null);
+      bandLo.push(null);
+      bandHi.push(null);
+    }
+    line.push(p.mean);
+    bandLo.push(p.lo);
+    bandHi.push(+(p.hi - p.lo).toFixed(3));
+  });
+
+  const cats = points.map((p) => p.date);
+  const total = asc.length;
+  const tickStep = Math.max(1, Math.ceil(points.length / 6));
+
+  // 刻度按局序等距取点，标签写该局的月份；同一月份重复出现时留空，避免出现两个「25-03」
+  const tickLabels = [];
+  let lastMonth = "";
+  points.forEach((p, i) => {
+    if (i % tickStep !== 0) {
+      tickLabels.push("");
+      return;
+    }
+    const month = p.date.slice(2, 7);
+    if (month === lastMonth) {
+      tickLabels.push("");
+      return;
+    }
+    lastMonth = month;
+    tickLabels.push(month);
+  });
+  // 末位强制标一次：否则右侧稀疏期完全没有刻度，看不出数据打到了什么时候
+  const tail = points.length - 1;
+  const tailMonth = points[tail].date.slice(2, 7);
+  if (tickLabels[tail] === "" && tailMonth !== lastMonth) tickLabels[tail] = tailMonth;
+
+  const last = points[points.length - 1];
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, left: 44, right: 16, bottom: 40 },
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const p = points[ps[0].dataIndex];
+          if (!p) return "";
+          return [
+            `第 ${p.i} 局 · ${p.date.slice(0, 10)}`,
+            `近 ${RANK_WINDOW} 局均位 <b>${p.mean.toFixed(2)}</b>`,
+            `95% 区间 ${p.lo.toFixed(2)} – ${p.hi.toFixed(2)}`,
+          ].join("<br/>");
+        },
+      },
+      xAxis: {
+        type: "category",
+        data: cats,
+        boundaryGap: false,
+        ...axisStyle,
+        splitLine: { show: false },
+        axisLabel: {
+          ...axisStyle.axisLabel,
+          interval: (i) => tickLabels[i] !== "",
+          formatter: (v, i) => tickLabels[i] || "",
+        },
+      },
+      yAxis: {
+        type: "value",
+        min: 1,
+        max: 4,
+        interval: 1,
+        ...axisStyle,
+        axisLabel: { ...axisStyle.axisLabel, formatter: (v) => `${v}位` },
+      },
+      series: [
+        {
+          name: "置信下界",
+          type: "line",
+          data: bandLo,
+          stack: "ci",
+          symbol: "none",
+          silent: true,
+          connectNulls: false,
+          lineStyle: { opacity: 0 },
+          areaStyle: { opacity: 0 },
+          tooltip: { show: false },
+        },
+        {
+          name: "95% 置信带",
+          type: "line",
+          data: bandHi,
+          stack: "ci",
+          symbol: "none",
+          silent: true,
+          connectNulls: false,
+          lineStyle: { opacity: 0 },
+          areaStyle: { color: "rgba(31,111,92,.16)" },
+          tooltip: { show: false },
+        },
+        {
+          name: "均位",
+          type: "line",
+          data: line,
+          showSymbol: false,
+          connectNulls: false,
+          lineStyle: { width: 1.8, color: "#1f6f5c" },
+          itemStyle: { color: "#1f6f5c" },
+          markLine: {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: "#c9c6bc", type: "dashed", width: 1 },
+            label: {
+              formatter: "2.5 随机基准",
+              fontSize: 10,
+              color: "#8a8880",
+              position: "insideStartTop",
+            },
+            data: [{ yAxis: 2.5 }],
+          },
+        },
+      ],
+    },
+    true
+  );
+
+  return { last, points, total };
+}
+
+// 说明两件容易误读的事：断点是什么、整段水平与 2.5 的关系
+
+export function renderRankTrendNote(rows, result) {
+  const el = document.getElementById("rankTrendNote");
+  if (!el) return;
+
+  if (!result || !result.points.length) {
+    el.textContent = "";
+    return;
+  }
+
+  const gaps = result.points.filter((p) => p.brk).length;
+  const windowMonths = Math.round(
+    (result.last.t - new Date(result.last.from).getTime()) / (30 * 864e5)
+  );
+
+  // 图注只留随筛选变化的数字；「置信带含义 / 横轴口径」写进标题的 ? 里
+  const parts = [
+    `近 ${RANK_WINDOW} 局 ${result.last.mean.toFixed(2)}`,
+    `95% ${result.last.lo.toFixed(2)}–${result.last.hi.toFixed(2)}`,
+  ];
+  if (windowMonths >= 6) parts.push(`跨 ${windowMonths} 个月`);
+  if (gaps > 0) parts.push(`${gaps} 处断档`);
+  el.textContent = parts.join(" · ");
+}
+
+/* ------------------------------ 图 3：趋势 ------------------------------ */
+
+export function renderTrend(rows) {
+  const chart = ensureChart("chartTrend");
+  if (!chart) return;
+
+  const note = document.getElementById("trendNote");
+  const asc = analyzedOnly([...rows].reverse());
+
+  if (!asc.length) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: "当前筛选条件下没有已分析的对局",
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    if (note) note.textContent = "";
+    return;
+  }
+
+  // 只有 1 局时折线没有第二个点，symbol 又不画，整块图会是空的——
+  // 那比直接说「样本不足」更像坏了。
+  if (asc.length < 2) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: `样本不足（${asc.length} 局，至少需要 2 局才能画趋势）`,
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    if (note) note.textContent = "";
+    return;
+  }
+
+  const dates = asc.map((g) => g.startTime || "");
+  const ratings = asc.map((g) => g.rating);
+  const mrs = asc.map((g) => g.matchRate);
+  const win = state.window;
+
+  // 断档切槽：相邻两局间隔超过 30 天就插一个空位，折线在这里断开。
+  // 不插槽直接连线，15 个月的空档会被读成「一直没变化」。
+  const slots = [];
+  let prevT = null;
+  let gapCount = 0;
+  asc.forEach((g, i) => {
+    const t = g.startTime ? new Date(g.startTime).getTime() : null;
+    if (prevT !== null && t !== null && t - prevT > GAP_MS) {
+      slots.push({ gap: true, date: dates[i - 1] });
+      gapCount += 1;
+    }
+    slots.push({ gap: false, i });
+    prevT = t;
+  });
+
+  const xData = slots.map((s) => (s.gap ? s.date : dates[s.i]));
+  const pick = (arr) => slots.map((s) => (s.gap ? null : arr[s.i]));
+
+  // 跨断档的滑动均值没有观测支撑：断档后前 win−1 局不画，等窗口重新填满
+  const maskSmooth = (arr) => {
+    let run = 0;
+    return slots.map((s) => {
+      if (s.gap) {
+        run = 0;
+        return null;
+      }
+      run += 1;
+      return run < win ? null : arr[s.i];
+    });
+  };
+
+  // 单轴：Rating 与一致率同处 0–100 量纲，共用一根纵轴即可。
+  // 贴合数据区间而不是固定 0–100，否则 75–95 的波动会被压平。
+  const pool = [...ratings, ...mrs].filter((v) => v !== null && !Number.isNaN(v));
+  const yLo = pool.length ? Math.max(0, Math.floor((Math.min(...pool) - 6) / 5) * 5) : 0;
+  const yHi = pool.length ? Math.min(100, Math.ceil((Math.max(...pool) + 6) / 5) * 5) : 100;
+
+  // 局数很少时把点画出来：只连两个点、横轴又铺满整幅，会被读成一段完整走势
+  const fewPoints = asc.length <= 12;
+
+  // 原始值始终以淡色细线打底，滑动均值叠在上层：同时看离散度与趋势
+  const series = [
+    {
+      name: "Rating 原始",
+      type: "line",
+      data: pick(ratings),
+      showSymbol: fewPoints,
+      symbolSize: fewPoints ? 4 : 0,
+      silent: true,
+      connectNulls: false,
+      z: 1,
+      lineStyle: { width: 1, color: "rgba(31,111,92,.3)" },
+      itemStyle: { color: "#1f6f5c" },
+    },
+    {
+      name: "一致率 原始",
+      type: "line",
+      data: pick(mrs),
+      showSymbol: fewPoints,
+      symbolSize: fewPoints ? 4 : 0,
+      silent: true,
+      connectNulls: false,
+      z: 1,
+      lineStyle: { width: 1, color: "rgba(154,107,22,.28)" },
+      itemStyle: { color: "#9a6b16" },
+    },
+  ];
+
+  if (win > 1) {
+    series.push(
+      {
+        name: `Rating ${win} 局均值`,
+        type: "line",
+        data: maskSmooth(rollingMean(ratings, win)),
+        smooth: true,
+        showSymbol: false,
+        connectNulls: false,
+        z: 3,
+        lineStyle: { width: 2, color: "#1f6f5c" },
+      },
+      {
+        name: `一致率 ${win} 局均值`,
+        type: "line",
+        data: maskSmooth(rollingMean(mrs, win)),
+        smooth: true,
+        showSymbol: false,
+        connectNulls: false,
+        z: 3,
+        lineStyle: { width: 2, color: "#9a6b16" },
+      }
+    );
+  }
+
+  // 刻度密度按可用宽度取：手机上放 8 个「25-03-05」会挤成一条，只看得到半截日期
+  const tickCount = window.innerWidth < 560 ? 4 : 8;
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, left: 48, right: 54, top: 40, bottom: 42 },
+      legend: { top: 2, left: "center", itemWidth: 14, itemHeight: 8, textStyle: { fontSize: 11, color: "#5f5e5a" } },
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const slot = slots[ps[0]?.dataIndex];
+          if (!slot) return "";
+          if (slot.gap) {
+            return `<b>${slot.date.slice(0, 10)}</b><br/>之后有 30 天以上没打，折线在此断开`;
+          }
+          const lines = [`<b>${(dates[slot.i] || "").slice(0, 16).replace("T", " ")}</b>`];
+          ps.forEach((p) => {
+            if (p.data === null || p.data === undefined) return;
+            lines.push(`${p.marker}${p.seriesName}: ${Number(p.data).toFixed(1)}`);
+          });
+          return lines.join("<br/>");
+        },
+      },
+      xAxis: {
+        type: "category",
+        data: xData,
+        ...axisStyle,
+        splitLine: { show: false },
+        // 固定约 8 个刻度并强制标出末位；空槽不参与打标，避免同一日期出现两次。
+        // 刻度必须带到日：间距只有几十局，只标月份会出现连续四个「25-03」。
+        // 末位标签贴着右边界，靠 grid.right 预留出它的宽度，否则会被画布截断。
+        axisLabel: {
+          ...axisStyle.axisLabel,
+          formatter: (v) => v.slice(2, 10),
+          interval: (index) => {
+            if (slots[index]?.gap) return false;
+            const step = Math.max(1, Math.ceil(slots.length / tickCount));
+            return index % step === 0 || index === slots.length - 1;
+          },
+        },
+      },
+      yAxis: { type: "value", ...axisStyle, min: yLo, max: yHi },
+      series,
+    },
+    true
+  );
+
+  if (note) {
+    // 只报数字：样本、窗口、断档。量纲、断档成因、右端压缩这些解释在标题的 ? 里
+    const parts = [
+      `N=${asc.length}`,
+      // 滑动均值要攒满窗口才出第一个点，样本比窗口短时那条线根本不存在，不能照抄说明
+      win === 1
+        ? "原始值"
+        : asc.length >= win
+          ? `${win} 局滑动均值`
+          : `不足 ${win} 局，仅原始值`,
+    ];
+    if (gapCount > 0) parts.push(`${gapCount} 处断档`);
+
+    // 局序横轴把长期空档压成一条竖线，必须给出最长空档的长度，否则右侧几个点会被读成「连续走低」
+    let worst = 0;
+    for (let i = 0; i < slots.length; i += 1) {
+      if (!slots[i].gap) continue;
+      const nxt = slots.slice(i + 1).find((s) => !s.gap);
+      if (!nxt) continue;
+      const months = Math.round((new Date(dates[nxt.i]) - new Date(slots[i].date)) / (30.44 * 864e5));
+      worst = Math.max(worst, months);
+    }
+    if (worst) parts.push(`最大空档 ${worst} 个月`);
+    note.textContent = parts.join(" · ");
+  }
+}
+
+/* ------------------------------ 图 3b：月度对局量 ------------------------------ */
+
+// 存在的意义是把「局数在时间上极不均匀」这件事画出来：趋势图按局序等距排列，
+// 长期空档在横轴上只剩一条竖线，必须有一张按月铺满的图来对照。
+
+export function renderMonthlyVolume(rows) {
+  const chart = ensureChart("chartMonthVolume");
+  if (!chart) return;
+
+  const hint = document.getElementById("monthVolumeHint");
+  const asc = [...rows].reverse().filter((g) => g.startTime);
+
+  if (!asc.length) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: "当前筛选条件下没有对局",
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    if (hint) hint.textContent = "";
+    return;
+  }
+
+  // 按自然月铺满首尾之间的整个区间：没打牌的月份也要占一格，空缺本身就是结论
+  const months = [];
+  const first = new Date(asc[0].startTime);
+  const last = new Date(asc[asc.length - 1].startTime);
+  const cursor = new Date(first.getFullYear(), first.getMonth(), 1);
+  const end = new Date(last.getFullYear(), last.getMonth(), 1);
+  while (cursor <= end) {
+    months.push(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`);
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+
+  const tally = new Map(months.map((m) => [m, 0]));
+  asc.forEach((g) => {
+    const key = g.startTime.slice(0, 7);
+    if (tally.has(key)) tally.set(key, tally.get(key) + 1);
+  });
+  const counts = months.map((m) => tally.get(m));
+  const empty = counts.filter((c) => c === 0).length;
+
+  // 柱高与留白在图上看得见，小标题里只补「几个月空着」——原先这条占了整行图注
+  if (hint) {
+    hint.textContent =
+      `峰值 ${Math.max(...counts)} 局/月 · ${months.length} 个月` +
+      (empty ? ` · ${empty} 个月无对局` : "");
+  }
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, left: 40, right: 16, top: 16, bottom: 26 },
+      tooltip: { trigger: "axis", formatter: (ps) => `${ps[0].axisValue}：${ps[0].data} 局` },
+      xAxis: {
+        type: "category",
+        data: months,
+        ...axisStyle,
+        splitLine: { show: false },
+        axisLabel: {
+          ...axisStyle.axisLabel,
+          formatter: (v) => v.slice(2),
+          interval: (i) => i % 3 === 0 || i === months.length - 1,
+        },
+      },
+      yAxis: { type: "value", ...axisStyle, minInterval: 1 },
+      series: [
+        {
+          type: "bar",
+          data: counts,
+          barWidth: "58%",
+          barMaxWidth: 42,
+          itemStyle: { color: "#8fae9f" },
+        },
+      ],
+    },
+    true
+  );
+}
+
+/* ------------------------------ 图 4：分布直方图 ------------------------------ */
+
+// 一致率与 Rating 两个直方图共用一套画法：分箱、均值/中位参考线、悬停提示。
+// 分开写两遍的话，改了一处忘了另一处——而这两张图正是要放在一起对照的。
+
+// 少于这个数画直方图没意义：一根柱加一条均值线，读起来像「分布就长这样」
+const HIST_MIN_SAMPLES = 12;
+
+export function renderHistogram(chartId, hintId, values, { from, to, step, color, unit }) {
+  const chart = ensureChart(chartId);
+  if (!chart) return;
+
+  const hint = document.getElementById(hintId);
+
+  if (!values.length) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: "当前筛选下没有已分析的对局",
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    if (hint) hint.textContent = "";
+    return;
+  }
+
+  if (values.length < HIST_MIN_SAMPLES) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: `样本不足（${values.length} 局，至少需要 ${HIST_MIN_SAMPLES} 局才谈得上分布）`,
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    if (hint) hint.textContent = "";
+    return;
+  }
+
+  const bins = [];
+  for (let b = from; b < to; b += step) bins.push({ label: `${b}-${b + step}`, from: b, to: b + step, count: 0 });
+  values.forEach((v) => {
+    const bin = bins.find((x) => v >= x.from && v < x.to) || bins[bins.length - 1];
+    bin.count += 1;
+  });
+
+  // 均值线 + 中位数线：光看柱形分不出偏斜方向，两条参考线一起给
+  const binOf = (v) => (bins.find((x) => v >= x.from && v < x.to) || bins[bins.length - 1]).label;
+  const avg = mean(values);
+  const med = median(values);
+
+  const markLines = [];
+  if (avg !== null && med !== null) {
+    const sameBin = binOf(avg) === binOf(med);
+    markLines.push({
+      xAxis: binOf(avg),
+      lineStyle: { color: "#b3372f", type: "dashed", width: 1.2 },
+      label: { show: false },
+    });
+    if (!sameBin) {
+      markLines.push({
+        xAxis: binOf(med),
+        lineStyle: { color: "#1f6f5c", type: "dotted", width: 1.2 },
+        label: { show: false },
+      });
+    }
+    if (hint) {
+      // 两者落在同一箱时只画一条线，图注也必须跟着改口，否则会让人去找一条不存在的点线
+      hint.innerHTML = sameBin
+        ? `<span style="color:#b3372f">虚线 均值 ${avg.toFixed(1)}${unit} · 中位 ${med.toFixed(1)}${unit}（同处一箱）</span> · ${values.length} 局`
+        : `<span style="color:#b3372f">虚线 均值 ${avg.toFixed(1)}${unit}</span> · ` +
+          `<span style="color:#1f6f5c">点线 中位 ${med.toFixed(1)}${unit}</span> · ${values.length} 局`;
+    }
+  }
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, bottom: 34, top: 24 },
+      tooltip: { trigger: "axis", formatter: (ps) => `${ps[0].axisValue}${unit}：${ps[0].data} 局` },
+      xAxis: {
+        type: "category",
+        data: bins.map((b) => b.label),
+        ...axisStyle,
+        splitLine: { show: false },
+        axisLabel: { ...axisStyle.axisLabel, interval: 2 },
+      },
+      yAxis: { type: "value", ...axisStyle, minInterval: 1 },
+      series: [
+        {
+          type: "bar",
+          data: bins.map((b) => b.count),
+          barWidth: "70%",
+          itemStyle: { color },
+          markLine: { silent: true, symbol: "none", data: markLines },
+        },
+      ],
+    },
+    true
+  );
+}
+
+export function renderMrHist(rows) {
+  const mrs = analyzedOnly(rows).map((g) => g.matchRate).filter((v) => v !== null);
+  renderHistogram("chartMrHist", "mrHint", mrs, { from: 40, to: 100, step: 5, color: "#8fae9f", unit: "%" });
+}
+
+export function renderRatingHist(rows) {
+  const ratings = analyzedOnly(rows).map((g) => g.rating).filter((v) => v !== null);
+  // 箱宽 2 分：rating 的实际跨度只有 35 分左右，用 5 分箱几乎全是空箱，看不出左偏
+  const lo = ratings.length ? Math.floor(Math.min(...ratings) / 2) * 2 : 50;
+  const hi = ratings.length ? Math.ceil(Math.max(...ratings) / 2) * 2 + 2 : 100;
+  renderHistogram("chartRatingHist", "ratingHistHint", ratings, { from: lo, to: hi, step: 2, color: "#8fae9f", unit: "" });
+}
+
+/* ------------------------------ 图 5：分房间 ------------------------------ */
+
+// 一个房间少于这个局数就不画柱：一根柱代表一个段位，比留空更容易被误读
+
+export const MIN_ROOM_GAMES = 5;
+
+export function renderRoomChart(rows) {
+  const chart = ensureChart("chartRoom");
+  if (!chart) return;
+
+  const label = (r) => state.rooms[r] || r;
+  const present = [...new Set(rows.map((g) => g.room))];
+
+  if (!present.length) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: "当前筛选条件下没有对局",
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    const emptyNote = document.getElementById("roomNote");
+    if (emptyNote) emptyNote.textContent = "";
+    return;
+  }
+  const totalOf = (r) => rows.filter((g) => g.room === r).length;
+
+  let rooms = present.filter((r) => totalOf(r) >= MIN_ROOM_GAMES);
+  let omitted = present.filter((r) => !rooms.includes(r)).map((r) => ({ name: label(r), n: totalOf(r) }));
+  // 全都不足 5 局时退回画出全部，否则这张图会是空的；此时也就不存在「未画」的房间
+  let fallback = false;
+  if (!rooms.length) {
+    rooms = present;
+    omitted = [];
+    fallback = true;
+  }
+
+  const avgRank = rooms.map((r) => mean(rows.filter((g) => g.room === r).map((g) => g.rank)));
+  const medianRating = rooms.map((r) => median(analyzedOnly(rows.filter((g) => g.room === r)).map((g) => g.rating)));
+  const counts = rooms.map((r) => rows.filter((g) => g.room === r).length);
+
+  const host = document.getElementById("chartRoom")?.parentElement;
+  let note = document.getElementById("roomNote");
+  if (!note && host) {
+    note = document.createElement("p");
+    note.id = "roomNote";
+    note.className = "note";
+    host.appendChild(note);
+  }
+  if (note) {
+    // 柱/柱顶的含义在标题的 ? 里，这里只留样本量与「哪些房间没画」
+    note.textContent = omitted.length
+      ? `${omitted.map((o) => `${o.name} ${o.n} 局`).join(" · ")}未画（少于 ${MIN_ROOM_GAMES} 局）`
+      : fallback
+        ? `全部房间均少于 ${MIN_ROOM_GAMES} 局，柱高仅供参考`
+        : "";
+  }
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, left: 48, right: 24, top: 26, bottom: 30 },
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const i = ps[0].dataIndex;
+          const rank = avgRank[i] === null ? "-" : avgRank[i].toFixed(3);
+          const rating = medianRating[i] === null ? "未分析" : medianRating[i].toFixed(1);
+          return `${label(rooms[i])}（${counts[i]} 局）<br/>平均顺位 ${rank}<br/>Rating 中位数 ${rating}`;
+        },
+      },
+      xAxis: {
+        type: "category",
+        data: rooms.map((r, i) => `${label(r)}（${counts[i]} 局）`),
+        ...axisStyle,
+        splitLine: { show: false },
+      },
+      yAxis: {
+        type: "value",
+        min: 1,
+        max: 4,
+        ...axisStyle,
+        axisLabel: { ...axisStyle.axisLabel, formatter: (v) => v.toFixed(1) },
+      },
+      series: [
+        {
+          name: "平均顺位",
+          type: "bar",
+          data: avgRank.map((v, i) =>
+            v === null ? null : { value: +v.toFixed(3), itemStyle: { color: "#1f6f5c", opacity: counts[i] < 5 ? 0.4 : 1 } }
+          ),
+          barWidth: "34%",
+          markLine: {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: "#c9c6bc", type: "dashed", width: 1 },
+            label: { formatter: "基准 2.5", fontSize: 10, color: "#8a8880", position: "insideEndTop" },
+            data: [{ yAxis: 2.5 }],
+          },
+          label: {
+            show: true,
+            position: "top",
+            formatter: (p) => {
+              const v = medianRating[p.dataIndex];
+              return v === null ? "" : `Rating ${v.toFixed(1)}`;
+            },
+            fontSize: 10,
+            color: "#8a8880",
+          },
+        },
+      ],
+    },
+    true
+  );
+}
+
+/* ------------------------- 图 7：Rating × 顺位 ------------------------- */
+
+// 秩相关（处理并列），用于替代「按 rating 排序后做 OLS」的做法
+
+export function renderRatingBins(rows) {
+  const chart = ensureChart("chartRatingBin");
+  if (!chart) return;
+  const note = document.getElementById("ratingBinNote");
+
+  const scored = rows.filter((g) => g.rating !== null && g.rank >= 1 && g.rank <= 4);
+  const n = scored.length;
+
+  // 4 个等频箱：12 局时每箱 3 个点，四分位数就是那 3 个值本身，
+  // 箱线图会退化成「三个点连成的盒子」，不如不画
+  if (n < 20) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: `已分析样本不足（${n} 局，至少需要 20 局）`,
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    if (note) note.textContent = "";
+    return;
+  }
+
+  // 等频分箱：按 rating 排序后按索引切分，保证每局只落在一个箱里
+  const k = n >= 60 ? 6 : 4;
+  const ordered = [...scored].sort((a, b) => a.rating - b.rating);
+  const groups = [];
+  for (let i = 0; i < k; i += 1) {
+    const from = Math.round((i * n) / k);
+    const to = Math.round(((i + 1) * n) / k);
+    groups.push(ordered.slice(from, to));
+  }
+
+  const labels = [];
+  const boxData = [];
+  const meanData = [];
+  groups.forEach((gs) => {
+    const rs = gs.map((g) => g.rating);
+    const rk = gs.map((g) => g.rank);
+    const lo = Math.min(...rs);
+    const hi = Math.max(...rs);
+    labels.push(`${lo.toFixed(0)}–${hi.toFixed(0)}\nn=${gs.length}`);
+    boxData.push([
+      Math.min(...rk),
+      quantile(rk, 0.25),
+      median(rk),
+      quantile(rk, 0.75),
+      Math.max(...rk),
+    ]);
+    meanData.push(+mean(rk).toFixed(3));
+  });
+
+  const RANK_COLORS = { 1: "#1f6f5c", 2: "#7aa695", 3: "#cbbd9e", 4: "#b3372f" };
+  const rankShare = [1, 2, 3, 4].map((r) =>
+    groups.map((gs) => +((gs.filter((g) => g.rank === r).length / gs.length) * 100).toFixed(1))
+  );
+
+  const rho = spearman(scored.map((g) => g.rating), scored.map((g) => g.rank));
+  const z = rho * Math.sqrt(Math.max(1, n - 1));
+  const p = 2 * (1 - normCdf(Math.abs(z)));
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, left: 44, right: 20, top: 34, bottom: 44 },
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "shadow" },
+        formatter: (ps) => {
+          const i = ps[0].dataIndex;
+          return [
+            `<b>Rating ${labels[i].replace("\n", " · ")}</b>`,
+            ...ps.map((x) => `${x.marker}${x.seriesName} ${Number(x.data).toFixed(1)}%`),
+            `平均顺位 <b>${meanData[i]}</b>`,
+          ].join("<br/>");
+        },
+      },
+      legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 8, textStyle: { fontSize: 11, color: "#5f5e5a" } },
+      xAxis: {
+        type: "category",
+        data: labels,
+        ...axisStyle,
+        splitLine: { show: false },
+        axisLabel: { ...axisStyle.axisLabel, fontSize: 10, lineHeight: 13 },
+      },
+      yAxis: {
+        type: "value",
+        max: 100,
+        ...axisStyle,
+        axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" },
+      },
+      series: [1, 2, 3, 4].map((r, idx) => ({
+        name: `${["一", "二", "三", "四"][idx]}位`,
+        type: "bar",
+        stack: "rank",
+        barWidth: "56%",
+        data: rankShare[idx],
+        itemStyle: { color: RANK_COLORS[r] },
+        emphasis: { focus: "series" },
+      })),
+    },
+    true
+  );
+
+  const sig = p < 0.05 ? "显著" : "不显著";
+  if (note) {
+    // ρ / p / n 三个数就是结论；正态近似、为什么不做回归的解释在标题的 ? 与口径抽屉里
+    note.textContent =
+      `ρ = ${rho.toFixed(3)} · p = ${p < 0.001 ? "<0.001" : p.toFixed(3)} · n = ${n} · ${sig}`;
+  }
+}
+
+/* ------------------------------ 自查报告 ------------------------------ */
+
+export function renderRankPoints(rows) {
+  const chart = ensureChart("chartRankPoints");
+  const hint = document.getElementById("rankChartHint");
+  const note = document.getElementById("rankPointsNote");
+  if (!chart) return;
+
+  // 用筛选后的对局重建轨迹：只看最近三个月时，图上就只出现这三个月走过的段
+  const segments = computeSegments(rows);
+
+  if (!segments.length) {
+    chart.clear();
+    chart.setOption({
+      title: { text: "当前筛选下无段位数据", left: "center", top: "middle", textStyle: { fontSize: 13, color: "#8a8880", fontWeight: 400 } },
+    });
+    if (hint) hint.textContent = "";
+    if (note) note.textContent = rows.length
+      ? "这些对局没有段位列。重新运行 python -m majoul crawl 可补抓。"
+      : "当前筛选条件下没有对局。";
+    return;
+  }
+
+  // 每段两个关键点必须看得见：窗口起点（空心点）与升段线（红虚线）。
+  // 不同段位的起/满分数不一样，只标最后一段会让人误以为所有段共用一条线。
+  const series = [];
+  const boundaries = [];
+  const levels = segments.map((s) => danToLevel(s.dan));
+  const known = levels.filter((v) => v !== null && v !== undefined);
+  const loLevel = known.length ? Math.min(...known) : 0;
+  const hiLevel = known.length ? Math.max(...known) : 1;
+
+  // 同一段位可能出现两次（掉下去再升回来），图例名字必须能区分，否则 ECharts 会把
+  // 两个同名 series 合并成一条图例，点一下就同时隐藏两段。
+  const CIRC = "①②③④⑤⑥⑦⑧⑨";
+  const seenLabel = new Map();
+  const names = segments.map((seg) => {
+    const k = (seenLabel.get(seg.label) || 0) + 1;
+    seenLabel.set(seg.label, k);
+    return k === 1 ? seg.label : `${seg.label} ${CIRC[k - 1] || k}`;
+  });
+
+  // 掉段：与前一段比等级。跨大段叫「掉段」，同大段内退一星叫「掉小段」。
+  // 两种在图上是同一个动作——分数回落到新段起点——不标出来会被读成又升了一段。
+  const drops = [];
+  let offset = 0;
+
+  segments.forEach((seg, i) => {
+    const isCurrent = i === segments.length - 1;
+    const level = levels[i];
+    // 配色按段位高低，不按第几段：掉段后段位变低，颜色要跟着退回去，
+    // 否则「圣1 掉回豪3」会被画成更深的一档，看起来像又往上走了一级
+    const color = isCurrent
+      ? "#1f6f5c"
+      : level === null
+        ? "#8a9b74"
+        : mixColor("#b79a6b", "#4a8569", hiLevel === loLevel ? 0.5 : (level - loLevel) / (hiLevel - loLevel));
+    const x0 = offset;
+    const x1 = offset + seg.games;
+
+    // 该段的折线：段内点从起始分开始，跨段不连线（用 null 断口）
+    const data = seg.points.map((v, j) => [offset + j, v]);
+    if (i < segments.length - 1) data.push([offset + seg.games + 1, null]);
+    series.push({
+      name: names[i],
+      type: "line",
+      data,
+      showSymbol: seg.games <= 12,
+      symbolSize: 4,
+      smooth: false,
+      connectNulls: false,
+      lineStyle: { width: isCurrent ? 2.6 : 1.8, color, opacity: isCurrent ? 1 : 0.72 },
+      itemStyle: { color },
+      z: isCurrent ? 5 : 3,
+    });
+
+    // 起始点：空心菱形，标「起 2000」。每段都标，因为各段起点不同
+    series.push({
+      name: `${names[i]} 起点`,
+      type: "scatter",
+      data: [[x0, seg.startPoint]],
+      symbol: "diamond",
+      symbolSize: 7,
+      itemStyle: { color: "#fff", borderColor: color, borderWidth: 1.5 },
+      label: { show: true, formatter: `${Math.round(seg.startPoint)}`, position: "bottom", distance: 5, fontSize: 9, color, backgroundColor: "rgba(255,255,255,.8)", padding: [1, 2] },
+      z: 6,
+      tooltip: { show: false },
+    });
+
+    // 升段线：只画该段 x 区间内的水平虚线，标「满 4000」
+    series.push({
+      name: `${names[i]} 升段线`,
+      type: "line",
+      data: [[x0, seg.maxPoint], [x1, seg.maxPoint]],
+      showSymbol: false,
+      silent: true,
+      lineStyle: { color: "#b3372f", type: "dashed", width: isCurrent ? 1.3 : 0.9, opacity: isCurrent ? 0.85 : 0.45 },
+      z: 2,
+      tooltip: { show: false },
+    });
+
+    // 段位名字直接写在图上：右上角图例有七八条同色系，根本对不上哪条是哪段。
+    // 挂在各段自己那条升段线下方，归谁一目了然，图例就可以不要了。
+    // symbol 用 1px 透明点而不是 "none"：ECharts 对 "none" 的系列连 label 一起跳过。
+    series.push({
+      name: `${names[i]} 段位`,
+      type: "scatter",
+      data: [[x0 + Math.max(0.5, seg.games / 2), seg.maxPoint]],
+      symbol: "circle",
+      symbolSize: 1,
+      itemStyle: { color: "transparent", borderWidth: 0 },
+      silent: true,
+      label: {
+        show: true,
+        formatter: names[i],
+        position: "bottom",
+        distance: 3,
+        fontSize: 10,
+        fontWeight: 600,
+        color,
+        backgroundColor: "rgba(255,255,255,.86)",
+        padding: [1, 4],
+        borderRadius: 3,
+      },
+      z: 7,
+      tooltip: { show: false },
+    });
+
+    if (i > 0 && level !== null && levels[i - 1] !== null && level < levels[i - 1]) {
+      const major = Math.floor((level - 1) / 3) !== Math.floor((levels[i - 1] - 1) / 3);
+      drops.push({
+        x: x0 - 1,
+        y: seg.startPoint,
+        text: `${major ? "掉段" : "掉小段"} ${segments[i - 1].label}→${seg.label}`,
+      });
+    }
+
+    // 段界竖虚线（第一段左侧不画）
+    if (i > 0) boundaries.push([{ xAxis: x0 - 0.5 }, { xAxis: x0 - 0.5 }]);
+    offset = x1 + 2;
+  });
+
+  // 掉段标记画在段间的空隙里（x0-1），不与起点菱形争位置；标签朝上，菱形数值朝下
+  if (drops.length) {
+    series.push({
+      name: "掉段",
+      type: "scatter",
+      data: drops.map((d) => [d.x, d.y]),
+      symbol: "triangle",
+      symbolRotate: 180,
+      symbolSize: 9,
+      itemStyle: { color: "#b3372f" },
+      label: {
+        show: true,
+        formatter: (p) => drops[p.dataIndex].text,
+        position: "top",
+        distance: 6,
+        fontSize: 10,
+        color: "#b3372f",
+        backgroundColor: "rgba(255,255,255,.88)",
+        padding: [1, 4],
+        borderRadius: 3,
+      },
+      z: 8,
+      tooltip: { show: false },
+    });
+  }
+
+  // 当前段的末点放大标数值——这是「现在在哪」
+  const cur = segments[segments.length - 1];
+  series.push({
+    name: "当前",
+    type: "scatter",
+    data: [[offset - 2, cur.endPoint]],
+    symbolSize: 10,
+    itemStyle: { color: "#b3372f", borderColor: "#fff", borderWidth: 1.5 },
+    label: { show: true, formatter: `当前 ${Math.round(cur.endPoint)}`, position: "top", distance: 8, fontSize: 11, fontWeight: "bold", color: "#b3372f", backgroundColor: "rgba(255,255,255,.88)", padding: [2, 4], borderRadius: 3 },
+    z: 10,
+    tooltip: { show: false },
+  });
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, left: 56, right: 28, top: 24, bottom: 44 },
+      legend: { show: false },
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const p = ps.find((x) => x.seriesType === "line" && x.data && x.data[1] != null && !x.seriesName.includes("升段线"));
+          if (!p) return "";
+          const x = p.data[0];
+          let acc = 0, seg = segments[segments.length - 1], idx = 0;
+          for (const s of segments) {
+            if (x <= acc + s.games) { seg = s; idx = x - acc; break; }
+            acc += s.games + 2;
+          }
+          const room = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
+          const roomName = { Jade: "玉之间", Gold: "金之间", Throne: "王座间" }[room] || room || "";
+          return `<b>${roomName} · ${seg.label}</b><br/>第 ${idx} 局 · 段内 ${Math.round(p.data[1])} 点<br/>` +
+            `起 ${seg.startPoint} / 满 ${seg.maxPoint} · 距升段 ${Math.round(seg.maxPoint - p.data[1])}<br/>${seg.dates[Math.min(idx, seg.dates.length - 1)]}`;
+        },
+      },
+      xAxis: {
+        type: "value",
+        ...axisStyle,
+        splitLine: { show: false },
+        axisLabel: { show: false }, axisTick: { show: false }, axisLine: { show: false },
+      },
+      yAxis: { type: "value", name: "段内分", nameTextStyle: { fontSize: 10, color: "#8a8880" }, ...axisStyle },
+      series: [
+        // 竖虚线挂在第一条可见 series 上
+        ...series.slice(0, 1).map((s) => ({
+          ...s,
+          markLine: boundaries.length
+            ? { silent: true, symbol: "none", data: boundaries.map((b) => ({ xAxis: b[0].xAxis })), lineStyle: { color: "#c9c7c0", type: "dashed", width: 1 }, label: { show: false } }
+            : undefined,
+        })),
+        ...series.slice(1),
+      ],
+    },
+    true
+  );
+
+  if (hint) {
+    hint.textContent =
+      `${segments.length} 个小段 · 菱形=窗口起点，红虚线=升段线` + (drops.length ? " · ▼=掉段" : "");
+  }
+  if (note) {
+    // 各段起/满点为何不同、菱形为何是「那一刻的分数」都在标题的 ? 里；这里只留唯一一处会误读的点
+    const total = segments.reduce((a, s) => a + s.games, 0);
+    note.textContent =
+      `${total} 局 · ${segments.length} 段 · ` +
+      (drops.length ? `${drops.length} 次掉段 · ` : "") +
+      // 升段和掉段都让分数回到新段起点，断口本身不表示方向，方向看 ▼
+      `段间断开=分数回到新段起点`;
+  }
+}
+
+/* ------------------------------ 图：偏离集中在第几巡 ------------------------------ */
+
+// 每巡至少要有这么多次决策才画。低于 100 次时，3 次决策的差异就是 3 个百分点，
+// 画出来会被当成趋势读
+const JUNME_MIN_DECISIONS = 100;
+// 四麻南场一局约 18 巡，长局（鸣牌、连庄）会到 20 巡出头，留一点余量
+const JUNME_MAX = 24;
+
+export function renderJunmeChart(rows) {
+  const chart = ensureChart("chartJunme");
+  if (!chart) return;
+  const hint = document.getElementById("junmeHint");
+  const note = document.getElementById("junmeNote");
+
+  // 按巡目汇总分母（决策数）与分子（偏离数）。分母是决策数而不是局数：
+  // 早巡每一步都在做选择，晚巡可能整巡只摸切一次，用局数当分母会把
+  // 「决策密度」的差异读成「偏离倾向」。
+  const buckets = new Map();
+  for (const g of rows) {
+    for (const [j, d, v] of g.junme || []) {
+      if (j < 1 || j > JUNME_MAX) continue;
+      const cell = buckets.get(j) || [0, 0];
+      cell[0] += d;
+      cell[1] += v;
+      buckets.set(j, cell);
+    }
+  }
+
+  const turns = [...buckets.keys()].sort((a, b) => a - b).filter((j) => buckets.get(j)[0] >= JUNME_MIN_DECISIONS);
+  const totalD = [...buckets.values()].reduce((a, c) => a + c[0], 0);
+  const totalV = [...buckets.values()].reduce((a, c) => a + c[1], 0);
+
+  if (!turns.length) {
+    chart.clear();
+    // 三种情况要分开说：没有对局、没有逐手数据、有数据但每巡不够画。
+    // 混成一句「需要逐手数据」会让人白跑一遍 decisions。
+    const state0 = rows.length ? (totalD ? "thin" : "nodata") : "norows";
+    const title = {
+      norows: "当前筛选条件下没有对局",
+      nodata: "当前筛选下没有逐手偏离数据",
+      thin: `每巡决策不足 ${JUNME_MIN_DECISIONS} 次（共 ${totalD} 次），暂不成图`,
+    }[state0];
+    chart.setOption(
+      {
+        title: {
+          text: title,
+          left: "center",
+          top: "middle",
+          textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        },
+      },
+      true
+    );
+    if (hint) hint.textContent = state0 === "thin" ? "样本不足" : "";
+    if (note) {
+      note.textContent =
+        state0 === "nodata"
+          ? "逐手摘要来自 Mortal 报告：运行 python -m majoul decisions 可回填，不消耗代解额度。"
+          : state0 === "thin"
+            ? "这张图要求每巡至少 100 次决策才画，低于这个数是几次决策就几个百分点。放宽筛选或看「全部」。"
+            : "";
+    }
+    return;
+  }
+
+  const rates = turns.map((j) => (buckets.get(j)[1] / buckets.get(j)[0]) * 100);
+  const counts = turns.map((j) => buckets.get(j)[0]);
+  const overall = totalD ? (totalV / totalD) * 100 : 0;
+  const peakIdx = rates.indexOf(Math.max(...rates));
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, left: 46, right: 46 },
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const i = ps[0].dataIndex;
+          const cell = buckets.get(turns[i]);
+          return `第 ${turns[i]} 巡<br/>偏离率 ${rates[i].toFixed(1)}%（${cell[1]} / ${cell[0]} 次决策）`;
+        },
+      },
+      xAxis: {
+        type: "category",
+        data: turns.map((j) => `${j}巡`),
+        ...axisStyle,
+        axisLabel: { color: "#8a8880", fontSize: 10, interval: 0, rotate: turns.length > 12 ? 45 : 0 },
+      },
+      yAxis: [
+        { type: "value", name: "偏离率 %", nameTextStyle: { fontSize: 10, color: "#8a8880" }, ...axisStyle },
+        {
+          type: "value",
+          name: "决策数",
+          nameTextStyle: { fontSize: 10, color: "#8a8880" },
+          ...axisStyle,
+          splitLine: { show: false },
+          axisLabel: { color: "#b3b1a9", fontSize: 10 },
+        },
+      ],
+      series: [
+        {
+          name: "偏离率",
+          type: "bar",
+          data: rates.map((v, i) => ({ value: v, itemStyle: { color: i === peakIdx ? "#c2614b" : "#8aa88f" } })),
+          barMaxWidth: 26,
+          markLine: {
+            silent: true,
+            symbol: "none",
+            data: [{ yAxis: overall }],
+            lineStyle: { color: "#c9c7c0", type: "dashed", width: 1 },
+            // position: "end" 会把标签推到绘图区右边界外，被裁成「整体 26.」
+            label: {
+              show: true,
+              position: "insideEndTop",
+              formatter: `整体 ${overall.toFixed(1)}%`,
+              fontSize: 10,
+              color: "#8a8880",
+            },
+          },
+        },
+        {
+          name: "决策数",
+          type: "line",
+          yAxisIndex: 1,
+          data: counts,
+          smooth: false,
+          symbol: "none",
+          lineStyle: { color: "#cfd6d0", width: 1.5 },
+        },
+      ],
+    },
+    true
+  );
+
+  if (hint) {
+    hint.textContent = `峰值第 ${turns[peakIdx]} 巡 · 整体 ${overall.toFixed(1)}% · 仅显示决策数 ≥ ${JUNME_MIN_DECISIONS} 的巡目`;
+  }
+  if (note) {
+    // 分母为什么用决策数、偏离为什么≠失误，写在标题的 ? 里；图下只留总量
+    note.textContent = totalD
+      ? `${totalD.toLocaleString("zh-CN")} 次打牌决策 · ${totalV.toLocaleString("zh-CN")} 次偏离 · ${overall.toFixed(1)}%`
+      : "";
+  }
+}

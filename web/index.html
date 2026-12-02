@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雀魂对局分析台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238aa88f'/%3E%3Ctext x='16' y='23' font-size='19' text-anchor='middle' fill='white' font-family='sans-serif'%3E%E9%9B%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark"></span>
+      <div>
+        <div class="brand-title">对局分析台</div>
+        <div class="brand-sub" id="brandSub">加载中</div>
+      </div>
+    </div>
+
+    <div class="dataset-picker" id="datasetPicker" hidden>
+      <label for="datasetSelect">数据集</label>
+      <select id="datasetSelect"></select>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item is-active" data-view="overview">总览</button>
+      <button class="nav-item" data-view="trend">趋势</button>
+      <button class="nav-item" data-view="rank">段位</button>
+      <button class="nav-item" data-view="games">对局</button>
+      <button class="nav-item" data-view="review">复盘</button>
+      <button class="nav-item" data-view="diag">诊断</button>
+    </nav>
+
+    <div class="side-foot">
+      <div class="side-row"><span>已分析</span><b id="sideAnalyzed">-</b></div>
+      <div class="side-row"><span>数据截至</span><b id="sideLast">-</b></div>
+      <div class="side-row"><span>段位</span><b id="sideDan">-</b></div>
+      <div class="side-row"><span>模型</span><b id="sideModel">4.1b</b></div>
+      <button class="link-btn" id="methodBtn">指标口径说明</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <nav class="mobile-nav" id="mobileNav" aria-label="视图切换">
+      <button class="nav-item is-active" data-view="overview">总览</button>
+      <button class="nav-item" data-view="trend">趋势</button>
+      <button class="nav-item" data-view="rank">段位</button>
+      <button class="nav-item" data-view="games">对局</button>
+      <button class="nav-item" data-view="review">复盘</button>
+      <button class="nav-item" data-view="diag">诊断</button>
+    </nav>
+    <header class="toolbar">
+      <div class="filters" id="filters">
+        <!-- 侧栏在窄屏整块隐藏，数据集切换器必须另有一个入口，否则手机上换不了人 -->
+        <select id="datasetSelectMobile" class="select dataset-mobile" aria-label="选择数据集" hidden></select>
+        <div class="filter-group filter-group--time" id="timeFilter">
+          <button class="filter-trigger" id="timeTrigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="timeMenu">
+            时间<b id="timeLabel">全部</b><i class="ft-caret" aria-hidden="true"></i>
+          </button>
+          <div class="filter-menu" id="timeMenu" hidden>
+            <div class="fm-col">
+              <button class="fm-item is-active" type="button" data-preset="all">全部</button>
+              <button class="fm-item" type="button" data-custom="from">自定开始时间…</button>
+              <button class="fm-item" type="button" data-custom="to">自定结束时间…</button>
+            </div>
+            <div class="fm-col">
+              <button class="fm-item" type="button" data-preset="w4">最近 4 周</button>
+              <button class="fm-item" type="button" data-preset="w13">最近 13 周</button>
+              <button class="fm-item" type="button" data-preset="w26">最近 26 周</button>
+              <button class="fm-item" type="button" data-preset="w52">最近 52 周</button>
+            </div>
+            <div class="fm-col">
+              <button class="fm-item" type="button" data-preset="m">本月</button>
+              <button class="fm-item" type="button" data-preset="pm">上月</button>
+              <button class="fm-item" type="button" data-preset="y">今年</button>
+              <button class="fm-item" type="button" data-preset="py">去年</button>
+            </div>
+            <div class="fm-col">
+              <button class="fm-item" type="button" data-preset="n100">最近 100 场</button>
+              <button class="fm-item" type="button" data-preset="n200">最近 200 场</button>
+              <button class="fm-item" type="button" data-preset="n300">最近 300 场</button>
+              <button class="fm-item" type="button" data-preset="n500">最近 500 场</button>
+              <button class="fm-item" type="button" data-preset="n1000">最近 1000 场</button>
+              <button class="fm-item" type="button" data-preset="n2000">最近 2000 场</button>
+              <button class="fm-item" type="button" data-preset="n3000">最近 3000 场</button>
+              <button class="fm-item" type="button" data-preset="n5000">最近 5000 场</button>
+            </div>
+            <div class="fm-dates" id="timeDates" hidden>
+              <label>起始<input type="date" id="dateFrom"></label>
+              <label>截至<input type="date" id="dateTo"></label>
+              <button class="ghost-btn" id="dateClear" type="button">清除自定</button>
+            </div>
+          </div>
+        </div>
+        <div class="filter-group" id="roomFilter"></div>
+        <select id="rankFilter" class="select">
+          <option value="">全部位次</option>
+          <option value="1">一位</option>
+          <option value="2">二位</option>
+          <option value="3">三位</option>
+          <option value="4">四位</option>
+        </select>
+        <select id="ratingFilter" class="select" title="剔除异常低分局对均值的影响">
+          <option value="">全部 Rating</option>
+          <option value="70">Rating ≥ 70</option>
+          <option value="80">Rating ≥ 80</option>
+          <option value="85">Rating ≥ 85</option>
+          <option value="90">Rating ≥ 90</option>
+        </select>
+        <label class="switch">
+          <input type="checkbox" id="onlyAnalyzed">
+          <span>仅看已分析</span>
+        </label>
+        <button class="ghost-btn" id="resetBtn">重置</button>
+      </div>
+      <div class="sample-badge" id="sampleBadge"></div>
+    </header>
+
+    <section class="view is-active" id="view-overview">
+      <div class="kpi-grid" id="kpiGrid"></div>
+      <div class="card">
+        <div class="card-head"><h2>牌效率</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看牌效率的口径说明" aria-expanded="false">?</button><span class="tip-body">四个子页签是同一批对局的不同切面：基础、立直、和铳、副露后。基础页分母是本人经历的小局（含流局），自摸率的分母是<b>和了次数</b>；其余三页的分母换成对应子集，写在页签首行。副露率数「有鸣牌的局」，暗杠仍算门清。和了点 / 铳点取结算差值，含本场费与立直棒；平打与段位分无关。</span></span> <span id="efficiencyHint"></span></span></div>
+        <div class="sub-tabs" id="statTabs"></div>
+        <div class="summary efficiency detail-stats" id="statPanels"></div>
+      </div>
+      <div class="card" id="baselineCard">
+        <div class="card-head">
+          <h2>段位基准对照</h2>
+          <span class="hint"><span class="tip"><span>段位基准</span><button class="tip-mark" type="button" aria-label="查看段位基准的口径说明" aria-expanded="false">?</button><span class="tip-body">牌谱屋 DATA 页四麻南场、同房间同段位的聚合值，<b>不是本人测量，也不是排名</b>。本人列只取当前筛选中的主战房间，段位取最近一局。副露率、立直率、流局率没有绝对好坏，只列差值不做红绿判断。两边样本量差几个数量级，几个百分点不要当结论。</span></span></span>
+        </div>
+        <table class="baseline-table">
+          <thead><tr><th>指标</th><th>本人</th><th>同段位基准</th><th>差值</th></tr></thead>
+          <tbody id="baselineBody"></tbody>
+        </table>
+        <p class="note" id="baselineNote"></p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>顺位分布</h2><span class="hint" id="rankHint">基准线为四麻均值 2.5</span></div>
+          <div class="chart" id="chartRank"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>滚动平均顺位</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看口径的口径说明" aria-expanded="false">?</button><span class="tip-body">近 20 局滑动平均，阴影是 95% 置信带——带越宽说明这段局数少或波动大，不要把带内的起伏当趋势。横轴按<b>局序</b>等距排列，刻度标日期；30 天以上未打插断档，折线在此断开。越低越好。</span></span></span></div>
+          <div class="chart" id="chartRankTrend"></div>
+          <p class="note" id="rankTrendNote"></p>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>最近对局</h2><span class="hint" id="recentHint"></span></div>
+        <div class="recent" id="recentList"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-trend">
+      <div class="card">
+        <div class="card-head">
+          <h2>Rating 与一致率趋势</h2>
+          <div class="card-tools">
+            <span class="tip"><span class="hint">口径</span><button class="tip-mark" type="button" aria-label="查看趋势图的口径说明" aria-expanded="false">?</button><span class="tip-body">细线是每局原始值，粗线是滑动均值（窗口见右上）。Rating 与一致率同为 0–100 量纲，共用一根纵轴。横轴按<b>局序</b>等距排列、刻度标日期：长期空档会被压成一条竖线，右端局数密时会被压缩，不能读成「连续走低」。30 天以上未打插断口，跨断档的滑动均值不画。<br>下方窄条按自然月铺满首尾区间，没打牌的月份也占一格——<b>空缺本身就是结论</b>，它是判断上面那条线能不能连续看的依据。</span></span>
+            <select id="windowSelect" class="select">
+              <option value="1">原始值</option>
+              <option value="10">10 局滑动均值</option>
+              <option value="20" selected>20 局滑动均值</option>
+              <option value="50">50 局滑动均值</option>
+            </select>
+          </div>
+        </div>
+        <div class="chart chart-tall" id="chartTrend"></div>
+        <p class="note" id="trendNote"></p>
+        <div class="sub-head strip">月度对局量<span id="monthVolumeHint"></span></div>
+        <div class="chart chart-strip" id="chartMonthVolume"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>一致率分布</h2><span class="hint" id="mrHint">仅已分析对局</span></div>
+          <div class="chart" id="chartMrHist"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>分房间表现</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看口径的口径说明" aria-expanded="false">?</button><span class="tip-body">柱是该房间平均顺位（越低越好），柱顶标 Rating 中位数。样本少的房间会标出局数，别拿 3 局和 300 局比。</span></span></span></div>
+          <div class="chart" id="chartRoom"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-rank">
+      <div class="card">
+        <div class="card-head">
+          <h2>段位分走势</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看段位分走势的口径说明" aria-expanded="false">?</button><span class="tip-body">每局 pt 由终局点数与顺位按公开公式反推，按<b>连续相同的段位</b>切段后从起始分累加。各段起分（满点一半）与满点都不同，所以每段单独标出起点（空心菱形）与升段线（红虚线），段位名直接写在该段升段线下方。菱形是筛选窗口起点那一刻的实际分数，不是段起始分。升段和掉段都会让分数回到<b>新段的起点</b>，所以段间断口本身不表示方向；掉段用红色 ▼ 标出，跨大段记「掉段」，同大段内退一星记「掉小段」。初段与士1 不会掉成负分，停在 0。</span></span> <span id="rankChartHint"></span></span>
+        </div>
+        <div class="chart chart-tall" id="chartRankPoints"></div>
+        <p class="note" id="rankPointsNote"></p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>安定段位</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看口径的口径说明" aria-expanded="false">?</button><span class="tip-body">牌谱屋闭式解：期望 ÷ (四位率 × 15) − 10。<b>随筛选变化</b>，只对玉 / 王座计算，样本不足 100 局不显示。是强度信号，不是「永远能打到这个段位」。</span></span></span></div>
+          <div class="stable-card" id="stableCard"></div>
+          <p class="note" id="stableNote"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>当前段位刻度</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看当前段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">起始分是满点的一半，跌破 0 掉回上一小段。标尺自左至右是掉段线（0）→ 本段起点 → 当前分 → 升段线（满点）。「距掉段」= 当前分 − 0，所以低于起点时它仍为正数，掉段看的是它是否归零。这是逐局累积的快照，单局大胜大负都会让刻度跳动。</span></span> <span id="currentSegHint"></span></span></div>
+          <div class="seg-scale" id="segScale"></div>
+          <p class="note" id="lastSegmentNote"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-games">
+      <div class="card card-flush">
+        <div class="card-head">
+          <h2>对局明细</h2>
+          <div class="card-tools">
+            <input id="searchInput" class="input" type="search" placeholder="搜索日期或牌谱 ID">
+            <span class="hint" id="tableCount"></span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="gamesTable">
+            <thead>
+              <tr>
+                <th data-sort="startTime" class="sortable">时间</th>
+                <th data-sort="room" class="sortable">房间</th>
+                <th data-sort="rank" class="sortable">位次</th>
+                <th data-sort="scoreDelta" class="sortable num">点数收支</th>
+                <th data-sort="rating" class="sortable num">Rating</th>
+                <th data-sort="matchRate" class="sortable num">一致率</th>
+                <th data-sort="total" class="sortable num">决策数</th>
+                <th data-sort="agariRate" class="sortable num" title="和了局数 / 本人局数，按比率排序">和了</th>
+                <th data-sort="houjuuRate" class="sortable num" title="放铳局数，按比率排序">放铳</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-review">
+      <div class="card">
+        <div class="card-head">
+          <h2>逐手复盘</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看逐手复盘的口径说明" aria-expanded="false">?</button><span class="tip-body">取 Mortal 报告里 <code>is_equal = false</code> 的决策，每局只留最有把握的 3 条，按置信度排序。<b>「把握」是 Mortal 对首选动作的 prob，不是「你打错了的概率」</b>；是否该改打法要结合当时的点棒状况。页面不渲染完整牌桌，逐手全景点「查看完整报告」。跟随顶部筛选器变化。</span></span> <span id="decisionHint"></span></span>
+        </div>
+        <div class="review-picker">
+          <label for="decisionGame">选择对局</label>
+          <select id="decisionGame" class="select"></select>
+          <span class="hint" id="decisionMeta"></span>
+        </div>
+        <div class="decision-list" id="decisionList"></div>
+        <p class="note" id="decisionNote"></p>
+      </div>
+    </section>
+
+    <section class="view" id="view-diag">
+      <div class="card">
+        <div class="card-head">
+          <h2>过程 × 结果</h2>
+          <span class="hint"><span class="tip"><span>为什么放一起</span><button class="tip-mark" type="button" aria-label="查看为什么放一起的口径说明" aria-expanded="false">?</button><span class="tip-body">实测和了率与顺位 ρ ≈ −0.71、放铳率 ≈ +0.43，而 Rating 只有 ≈ 0。评分衡量「每一步是否最优」，不衡量「这局赢没赢」。</span></span></span>
+        </div>
+        <div class="split-2">
+          <div>
+            <div class="sub-head">和了率 × 放铳率 → 平均顺位<span id="quadHint"></span></div>
+            <div class="quad" id="quadMatrix"></div>
+            <p class="note" id="quadNote"></p>
+          </div>
+          <div>
+            <div class="sub-head">Rating × 顺位<span class="sub-hint"><span class="tip"><span>等频分箱，每箱局数相同</span><button class="tip-mark" type="button" aria-label="查看分箱与秩相关的口径说明" aria-expanded="false">?</button><span class="tip-body">横轴按 Rating 等频分箱，每箱局数相同；柱为该箱内各顺位的占比。ρ 是 Rating 与顺位的 Spearman 秩相关，p 用正态近似（n&gt;30 时与精确值差异可忽略）。ρ 接近 0 说明没有可测的单调关系，这也正是不能用它做线性回归预测的原因。</span></span></span></div>
+            <div class="chart" id="chartRatingBin"></div>
+            <p class="note" id="ratingBinNote"></p>
+          </div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>Rating 分布</h2><span class="hint" id="ratingHistHint">仅已分析对局</span></div>
+          <div class="chart" id="chartRatingHist"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>自查报告</h2><span class="hint"><span class="tip"><span>为什么不随筛选</span><button class="tip-mark" type="button" aria-label="查看自查报告的口径说明" aria-expanded="false">?</button><span class="tip-body">变点检测需要长序列；随机筛几十局会让变点拟合到噪声上，<b>这一张固定用全部对局</b>。判定先看一致率方差是否显著下降（AI 代打的典型特征是波动变小），方差未降时无论其他维度多显著一律判为自然进步，因此结论不依赖「综合置信度」。任一侧不足 30 局不接受该变点。这是统计筛查，不构成判定。</span></span></span></div>
+          <div class="selfcheck" id="selfcheck"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>偏离率随巡目变化</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看偏离率的口径说明" aria-expanded="false">?</button><span class="tip-body">柱是「这一巡与 Mortal 首选不同的比例」，分母是该巡的<b>决策次数</b>，不是局数——早巡决策多、晚巡少，这个差异看右轴，不能读成趋势。浅线是决策数，用来看样本量。<b>偏离不等于失误</b>：早巡可选的等价牌多，与首选不同但损失可能很小；要看错得有多重得看评分。</span></span> <span id="junmeHint"></span></span>
+        </div>
+        <div class="chart" id="chartJunme"></div>
+        <p class="note" id="junmeNote"></p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>过程与结果背离</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看口径的口径说明" aria-expanded="false">?</button><span class="tip-body">取 Rating 前后四分位：高评分却四位、低评分却一位的局，才是复盘收益最高的样本。列表按放铳率排序：同样是高评分四位，铳得多的局更值得先看。高评分四位通常铳率约为全局两倍、和了不到一半——形态上像「落后时按正确期望持续进攻、仍然被反杀」，这类局的复盘重点是确认决策本身没错。它只是形态吻合，不能据此断定每一局都如此。</span></span></span>
+        </div>
+        <div class="split-2">
+          <div>
+            <div class="sub-head">高评分四位<span id="divergeGoodHint"></span></div>
+            <div class="anomaly" id="divergeGoodList"></div>
+          </div>
+          <div>
+            <div class="sub-head">低评分一位<span id="divergeBadHint"></span></div>
+            <div class="anomaly" id="divergeBadList"></div>
+          </div>
+        </div>
+        <p class="note" id="divergeNote"></p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-panel">
+    <div class="drawer-head">
+      <h2>指标口径说明</h2>
+      <button class="icon-btn" id="drawerClose">关闭</button>
+    </div>
+    <div class="drawer-body">
+      <h3>筛选与时间基准</h3>
+      <p>时间筛选与牌谱屋同一套选项：全部、自定开始 / 结束时间、最近 4 / 13 / 26 / 52 周、本月、上月、今年、去年、最近 100 / 200 / 300 / 500 / 1000 / 2000 / 3000 / 5000 场。<b>时间基准是打开页面的当天</b>，不是数据里最后一局——所以「本月」就是当前自然月，最近一局停在上个月时它会显示 0 局，这是事实而不是故障。预设之间单选；自定起止可以只填一端。<br>
+      <b>「最近 N 场」在房间筛选之后数</b>：在玉南里选 100 场，得到的是玉南的最近 100 场，不是全局最近 100 场里再挑出玉南。<br>
+      房间是单选（金南 / 玉南 / 王座南）：段位基准对照与安定段位的基准表和 pt 加算表都是按房间给的，多选只会让它们退回「自己挑一个房间」，不如让选择明确。<br>
+      本台只抓了南场（牌谱屋模式 9 金南 / 12 玉南 / 16 王座南），东场（8 / 11 / 15）没有入库，<code>dataset.json</code> 里也没有 mode 字段，所以房间名统一带「南」。所有视图共用这套筛选，唯一例外是诊断页的自查报告——它固定用全部对局，因为变点检测需要长序列。</p>
+      <h3>样本少的时候</h3>
+      <p>低于 20 局时页头会标「样本少，比例波动大」，平均顺位也不再判「优于 / 落后随机基准」。滚动均位（20 局）、四象限（40 局）、Rating 分箱（20 局）、直方图（12 局）、安定段位（100 局）、自查报告（60 局）在样本不足时不出图，改为说明原因；偏离率随巡目要求每巡至少 100 次决策。段位基准对照在不足 100 小局时照画，但差值不上红绿、图注标「差值不可比」——9 小局就能把一位率差出 24pp。顺位分布这类本身是「构成」的图照画，只在标题旁提示样本量。</p>
+      <h3>平均顺位</h3>
+      <p>所有对局位次的算术平均，四麻随机基准为 2.5。东场与半庄的点棒结构不同，混算时仅供参考。</p>
+      <h3>一位率 / 四位率</h3>
+      <p>对应位次占比。四位率近似「被飞或垫底率」，但不等于被飞率（被飞指点数小于 0）。</p>
+      <h3>加权一致率</h3>
+      <p>Σmatches ÷ Σtotal，按每局决策数加权，是本台的主口径；简单平均会让决策少的小局与大局等权。</p>
+      <h3>Rating</h3>
+      <p>Mortal 由 Q 值相对偏差经 min-max 缩放后求均值得到，<b>无校准、无置信区间</b>，且与所选网络版本强相关。不同版本之间的 Rating 不可比，因此这里按版本分面展示、不做跨版本连线，也不把它当作唯一主指标。</p>
+      <h3>牌效率</h3>
+      <p>和了率、放铳率、立直率、副露率、流局率的分母是本人经历的小局数（含流局）；自摸率的分母是和了次数。副露率数「有鸣牌的局」占比，一局鸣两三次只算一局；只数吃、碰、明杠与加杠，暗杠仍是门清不计入。平均和了点与铳点取结算差值，含本场费和立直棒，比纯打点略高；平打是 Σ点数收支 ÷ 局数，表示每局平均点数变化，与段位分无关。这些计数从 Mortal 报告 JSON 回填，不额外消耗代解额度。</p>
+      <h3>段位基准对照</h3>
+      <p>来自牌谱屋 DATA 页四麻南场的同房间、同段位聚合值，不是本人测量，也不是排名。本人列只取当前筛选中的主战房间，段位取最近一局——因为牌谱屋本身按单一房间统计。副露率、立直率、流局率没有绝对好坏，只列差值。两边样本量差几个数量级，几个百分点不要当结论。</p>
+      <h3>段位分走势</h3>
+      <p>牌谱屋的段位点不是抓来的，而是用终局点数与顺位按公开公式反推：每局 pt = ceil((点数−25000)/1000 + 顺位差) + 房间加算，四位再扣当前段位罚分。按<b>连续相同的段位</b>切段（同一段里偶尔串一局别的房间不会拆段，但 pt 仍按该局房间的加算表算），每段从起始分（升段线一半）逐局累加。图上每段单独标出起点（菱形空心点）与升段线（红虚线）——各段的起/满分不同，不能共用一条参考线；段间用竖虚线与配色区分，当前段加深加粗。「当前段位刻度」把 0（掉段）、起点、当前、满点（升段）摊在一条标尺上，直接给出距升段 / 距起点 / 距掉段三个距离。用本数据复算，豪2 / 豪3 两段都恰好走到升段线附近，与真实升段轨迹吻合。</p>
+      <h3>安定段位</h3>
+      <p>牌谱屋口径：各顺位 pt 按频率加权得「分数期望」，安定段位 = 期望 ÷ (四位率 × 15) − 10，映射成「豪/圣」。它回答「按最近这段水平长期打会稳在哪」，是<b>强度信号</b>——算出高于当前段位说明顺位分布撑得起更高段位，算出很高说明最近牌很好，不是「永远能打到这」。它是滚动快照，换时间段重算会变；样本越多越稳，不足 100 局不显示。金之间罚分表不同、不套用闭式解。</p>
+      <h3>过程 × 结果</h3>
+      <p>同一份数据里，和了率与顺位的 Spearman ρ 约为 −0.71、放铳率约 +0.43，而 Rating 只有约 0。评分衡量「每一步是否最优」，不衡量「这局赢没赢」，两者本来就不是一回事。四象限按当前样本的中位数切分，格内是平均顺位；Rating 一侧保留等频分箱作为对照。不用线性回归，是因为「按 Rating 排序后再做 OLS」会破坏样本独立性——同一份数据里，窗口取 50 时斜率为 −8.6（p=0.84），取 100 时变成 −181（p&lt;0.001），结论随参数翻转，不能作为结论输出。</p>
+      <h3>逐手复盘</h3>
+      <p>从 Mortal 报告的 <code>entries</code> 里取 <code>is_equal = false</code> 的决策，每局只留最有把握的 3 条。<br>「把握」是 Mortal 对首选动作的 prob，不是「你打错了的概率」；是否该改打法要结合当时的点棒状况。完整逐手画面请点「查看完整报告」。</p>
+      <h3>过程与结果背离</h3>
+      <p>取 Rating 前后四分位：高评分却四位、低评分却一位的局，才是复盘收益最高的样本。比「评分偏离滚动中位 2σ」更有用——后者挑出来的多半只是评分波动。列表按放铳率排序：同样是高评分四位，铳得多的局更值得先看。</p>
+      <h3>自查报告</h3>
+      <p>沿用「先看一致率方差是否显著下降」的门控：方差没降就判自然进步，无论其他维度多显著。因为 AI 代打的典型特征是<b>波动变小</b>，而非单纯变强。变点任一侧不足 30 局时不再接受该变点——方差估计在小样本上极不稳定，9 局的尾段就能把方差比推到 5 以上，把整条结论带偏。四维检验只作为支撑证据。这是统计筛查，不构成判定。</p>
+      <h3>本台不提供的指标</h3>
+      <p>以下维度牌谱屋有，本台<b>刻意不做</b>，原因不是遗漏而是数据源不支持：本台读的是 Mortal 报告 JSON（<code>mjai_log</code> 事件链），不是雀魂原始牌谱，后者才带役种、番数、一发与听牌标记。<br>
+      <b>役种统计</b>（役满、累计役满、流满、两立直、最大番数）、<b>一发率</b>、<b>流听率</b>、<b>立直多面 / 好型率</b>、<b>起手向听</b> 都不提供。<code>mjai_log</code> 的 <code>hora</code> 事件只有和牌者、放铳者、点数变化与里宝指示牌，没有 <code>yaku</code> / <code>fans</code> / <code>ippatsu</code> 字段；<code>ryukyoku</code> 也不带各家听牌状态。硬凑只能靠猜，不如不给。<br>
+      另有两项虽能算、但<b>分辨率不足</b>所以不出图：同桌强度（每高一星顺位仅 +0.06，小于滚动均位 95% 置信带宽）、最常同桌（重复对手极少，且 <code>mjai_log</code> 只有昵称没有账号 ID，重名会认错）。</p>
+      <h3>数据来源</h3>
+      <p>对局清单来自牌谱屋（仅收录金之间及以上），评分来自 Mortal 4.1b，牌效率与座位核对来自 Mortal 报告 JSON。段位与同桌段位从牌谱屋 Player 列的四家合并文字中按顺序提取；同桌强度只入库不出图——实测每高一星顺位仅 +0.06，小于滚动均位 95% 置信带宽。未分析的对局元数据仍然计入顺位统计，但不参与评分相关图表。「点数收支」是该局终局点数相对 25000 起手的差值，仅供单局参考——段位战结算只看顺位，点数不结转，因此不做任何跨局累加。</p>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/echarts.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+# 雀魂对局分析台
+
+抓自己的雀魂牌谱，跑 [Mortal](https://github.com/Equim-chan/mortal) 评分，生成一份可以离线打开的分析报表。
+
+![总览](docs/images/report-overview.png)
+
+纯本地运行：没有服务端、没有账号系统。产物是一个约 2 MB 的 HTML 文件，双击就能开，也可以直接发给别人。
+
+## 功能
+
+六个视图，顶部的时间与房间筛选对全部视图生效：
+
+- **总览**：对局数、平均顺位、一位/四位率、Rating 中位数；牌效率卡（基础 / 立直 / 和铳 / 副露后四个子页签）、段位基准对照、顺位分布、近 20 局滚动均位、最近对局
+- **趋势**：Rating 与一致率走势，附月度对局量、一致率分布与分房间对比
+- **段位**：逐段 pt 走势、掉段标记、当前小段升段进度、安定段位
+- **对局**：全部对局表，可排序、搜索，直达牌谱 / 评分报告 / 逐手复盘
+- **复盘**：每局 Mortal 最有把握的 3 次偏离决策（手牌、实际打法、建议打法）
+- **诊断**：过程 × 结果四象限、Rating 分布、偏离率随巡目、自查报告
+
+| 段位 | 手机 |
+|---|---|
+| ![段位](docs/images/report-rank.png) | ![手机](docs/images/report-mobile.png) |
+
+说明文字收在标题旁的 `?` 和侧栏「指标口径说明」抽屉里，卡片底部只留一行数字，避免说明把页面撑开。
+
+## 快速开始（不需要真实数据）
+
+先看报表长什么样：
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -e .        # Linux / macOS: .venv/bin/pip install -e .
+
+python -m majoul sample                                  # 240 局合成数据
+python -m majoul dataset --data-dir data/sample --player-name 示例玩家
+python -m majoul report                                  # → report.html
+```
+
+打开 `report.html` 即可。合成数据由固定随机种子生成，形状与真实数据一致，只是 `uuid` 以 `sample-` 开头、没有报告链接。
+
+## 跑自己的数据
+
+```bash
+cp .env.example .env      # 填 SAPK_PLAYER_ID 与 YESCAPTCHA_KEY
+python -m majoul sync     # 抓取 → 评分 → 回填 → 出报表 → 对账
+```
+
+`sync` 串起 `crawl → batch → reports → decisions → baseline → dataset → report → audit`；中断后重跑同一条命令就能续上。只想补评分、不重新抓取，加 `--no-crawl`。各步细节与排错见 [docs/runbook.md](docs/runbook.md)。
+
+## 多份数据集
+
+主数据集保持 `web/data/dataset.json`，其余放成 `web/data/dataset-<名字>.json`，再跑 `python -m majoul datasets` 重建索引，页面上会出现切换器。默认打开的始终是 `dataset.json`。
+
+## 限制
+
+- 只支持四麻；牌谱屋本身不收银/铜之间的对局，低段位抓不到数据
+- **仓库不含任何对局数据**：`data/`、`web/data/*.json` 都在 `.gitignore` 里，clone 下来是空的
+- 抓取与跑评分都要用自己的凭据；评分约 ¥0.03/局（500 局约 ¥15）
+- 并发默认 2 路、上限 4 路。mjai 是公益服务，多开只对自己快一点，代价是别人排队
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。

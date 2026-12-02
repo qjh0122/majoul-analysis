@@ -1,0 +1,176 @@
+# 运行手册
+
+> 全流程：抓取 → 跑评分 → 出报表。命令都在项目根执行。
+> 已验证环境：Windows 11 + Edge + Python 3.13，Selenium 4.54。
+
+## 一、准备
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -e .          # Linux / macOS：.venv/bin/pip install -e .
+cp .env.example .env
+```
+
+`.env` 只有四项有意义：
+
+| 项 | 说明 |
+|---|---|
+| `SAPK_PLAYER_ID` | 牌谱屋 ID，玩家页 URL 里的数字。**不是**雀魂好友 ID |
+| `SAPK_PLAYER_NAME` | 目录名与报表显示名，留空则用 ID |
+| `SAPK_MODES` | 抓取模式：16 王座 / 12 玉 / 9 金 / 8 银 |
+| `YESCAPTCHA_KEY` | 代解服务 clientKey，仅跑评分需要 |
+
+`SAPK_MODES` 里写 `8`（银之间）通常抓不到东西，见「已知限制」。
+
+## 二、三步
+
+### 1. 抓牌谱清单
+
+```bash
+python -m majoul crawl
+```
+
+- 弹出一个真实的 Edge 窗口并自动滚动，500 局约 5–10 分钟
+- 产物：`data/<名字>/paipu_list.csv`
+- 页面显示的总局数通常比抓到的多几局（虚拟表格的滚动边界损耗），重跑一次可补齐
+
+### 2. 跑 Mortal 评分
+
+```bash
+python -m majoul review --limit 1     # 先验一局：链接被接受、结果能取到
+python -m majoul batch                # 并发补齐 + 自动重试
+```
+
+- 单局约 25 秒（代解 10–15 秒 + 提交与出报告）；2 路并发约 4–5 局/分
+- 产物：`mortal_results.csv` + 分片 `mortal_results_w{0..n}.csv`，跑完自动合并
+- 按 uuid 追加写，**中断可续跑**；失败局不写盘，下一轮自动重排
+- 余额：`python -m majoul review --check-key`（不消耗额度）
+
+### 2.5 回填牌效率（可选，不花钱）
+
+```bash
+python -m majoul reports
+```
+
+- 产物：`mortal_stats.csv`（和了 / 放铳 / 自摸 / 流局 / 立直 / 副露次数与点数）
+- 走的是结果页里 `?data=` 指向的**静态**报告 JSON，不用过验证、不消耗额度，500 局约 1 分钟
+- 每局都会用重建的终局分数与顺位和牌谱屋记录对一次；顺位必须完全一致，不一致会打印警告
+- 中断可续跑：已取过的 uuid 会跳过
+
+### 2.5 逐手摘要（可选，不花钱）
+
+```bash
+python -m majoul decisions
+```
+
+- 从同一份报告 JSON 的 `review.kyokus[].entries` 取 `is_equal = false` 的决策，
+  每局只留 Mortal 最有把握的 3 条，写入 `mortal_decisions.csv`。
+- 不取全量：510 局约 7 万条决策，全塞进 `dataset.json` 会让载荷翻倍，
+  而绝大多数决策本来就与最优解一致。
+- 中断可续跑；报告 JSON 结构变化时重跑即可，不消耗额度。
+
+### 2.6 段位基准（可选，不花钱）
+
+```bash
+python -m majoul baseline
+```
+
+- 抓牌谱屋 `/statistics/data-by-rank` 的 Throne / Jade / Gold 三个四麻南场表，
+  写入 `web/data/baseline.json`（约 31 KB）。
+- 全是**聚合值**，没有玩家 ID 或牌谱链接，因此不涉及他人隐私，也不用抓别人的对局。
+- 报表按「主战房间 + 最近段位」自动对照；缺文件时该卡自动隐藏。
+
+### 3. 出报表
+
+```bash
+python -m majoul dataset     # CSV → web/data/dataset.json（同时打印自查结论）
+python -m majoul datasets    # 生成数据集索引（只有一份也会写，前端靠它判断）
+python -m majoul audit       # 四层对账：uuid / 逐字段 / 巡目分母 / pt 复算
+python -m majoul report      # → report.html，双击即开
+```
+
+`audit` 不对齐会返回非 0，`sync` 末尾自动跑；单独跑一次适合在改过报告解析之后。
+
+## 三、故障排查
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 抓取时表格 0 行，控制台 `CAP token required` / `redeem 403` | 浏览器暴露自动化标记被风控拦下 | 本项目的 `browser.make_driver` 已注入去标记脚本；若仍失败，删掉 `.cache/browser/<name>` 重试，或用有头模式 |
+| 跑评分时提交按钮恒灰 | hCaptcha 令牌为空，或站点回调没触发 | 已处理：取 `.h-captcha` 的 sitekey → 代解 → 写回 `h-captcha-response` → 调 `setReviewSubmitEnabled()`；再不行会强制解除 `disabled` |
+| `任务类型不正确` | 代解任务名写错 | 必须是小写 l 的 `HCaptchaTaskProxyless`，不是 `ProxyLess` |
+| 提交后无返回，该局记为失败 | mjai 偶发超时 | 已在下一轮自动重试；手动补跑直接重跑 `python -m majoul batch` |
+| `找不到牌谱清单` | 没抓过，或 `SAPK_PLAYER_ID` 没填 | 先 `crawl`；或先用 `sample` 走合成数据 |
+| 报表白屏 | 直接双击了 `web/index.html` | 它需要 http；双击的应该是根目录的 `report.html` |
+| 改完前端，刷新看到的还是旧界面 | Chromium 对本地 `http.server` 的响应按 `Last-Modified` 猜新鲜期，`web/js/*.js` 整份走了磁盘缓存 | 验证脚本已调 `browser.disable_cache()`；手动看时按 Ctrl+F5，或加 `?v=时间戳` |
+| 发布后只显示「数据集加载失败：Cannot set properties of null (setting 'onclick')」 | 浏览器留着上一版 `index.html`、脚本已是新版，旧骨架缺 `#statTabs` 一类节点，`initFilters` 抛错中断 | `boot()` 会带 `?v=` 自愈重载一次，仍不行按 Ctrl+F5。写绑定一律走 `main.js` 的 `on()`，`tests/test_frontend_bindings.py` 会拦住直接赋值 |
+| 发布后只显示「数据集加载失败：Cannot set properties of null (setting 'onclick')」 | 浏览器留着上一版 `index.html`、脚本已是新版，旧骨架缺 `#statTabs` 一类节点，`initFilters` 抛错中断 | `boot()` 会带 `?v=` 自愈重载一次，仍不行按 Ctrl+F5。写绑定一律走 `main.js` 的 `on()`，`tests/test_frontend_bindings.py` 会拦住直接赋值 |
+
+**成本**：1,000 点 = ¥1，`HCaptchaTaskProxyless` 30 点/局，即 **¥0.03/局**。500 局约 ¥15。
+
+## 四、数据位置与清理
+
+```
+data/<名字>/
+├─ paipu_list.csv       清单：uuid / 链接 / 时间 / 终局点数 / 顺位 / 房间 / 段位 / 同桌段位
+├─ mortal_results.csv   评分：rating / match_rate / 决策数 / 报告链接
+├─ mortal_stats.csv     牌效率：局数 / 和了 / 放铳 / 自摸 / 立直 / 副露 / 点数
+└─ mortal_decisions.csv 逐手偏离：巡目 / 手牌 / 实际 / 建议 / 置信度
+```
+
+`data/`、`report.html`、`web/data/dataset.json` 都是本地产物，已被 `.gitignore` 排除。
+
+浏览器配置在 `.cache/browser/`，每个数百 MB，随时可删，删后需重新过验证码：
+
+```bash
+rm -rf .cache/browser
+```
+
+## 五、页面文字纪律
+
+页面上只放**数字**，不放方法论。三层分工，同一句话只出现一次：
+
+| 层 | 位置 | 放什么 | 长度 |
+|---|---|---|---|
+| 图注 | 卡片底部 `.note` | 随筛选变化的样本、分位、断档数 | ≤ 60 字，一行 |
+| 口径 | 卡片标题的 `?` | 这条口径为什么不这么算、会误读什么 | 2–3 句 |
+| 全文 | 侧栏「指标口径说明」抽屉 | 完整定义、公式、已知限制 | 不限 |
+
+改完跑一遍字数核查（超 60 字的图注会列出来并以非 0 退出）：
+
+```bash
+.venv/Scripts/python scripts/page_text_budget.py
+```
+
+## 六、改完必更的文档
+
+任何改动合入前（不只是功能，调图注、改数字、删卡片也算），这几处必须跟着改：
+
+| 改了什么 | 要更的地方 |
+|---|---|
+| 页面结构（视图 / 卡片 / 页签 / 表头） | `README.md`「功能」的视图清单；`scripts/demo_tabs.py` 补一条断言 |
+| 指标口径、分母、公式 | 页面里的 `?`、侧栏抽屉、本手册；`tests/` 锁住（`README.md` 不再写口径） |
+| 命令、产物、目录结构 | 本手册对应小节；`README.md` 只留主流程 |
+| 改了界面 | 重拍 `docs/images/` 里被引用的那几张 |
+
+**`README.md` 只写「是什么、有什么功能、怎么用」，控制在 100 行内。** 口径、限制的推理过程、数字实测结论一律不进 README——放页面 `?`、侧栏抽屉或本手册。
+
+**仓库与文档不出现真实账号信息**：昵称、牌谱屋 ID、真实对局数字（局数、比率、段位）都不写进 README、手册、提交信息。提交信息描述改动，不复述数据。
+
+截图用**合成数据**，不要用真实数据——仓库不放真实对局，截图也不放。环境与顺序：
+
+```bash
+python -m majoul sample --out build/sample --games 240
+python -m majoul dataset --data-dir build/sample --player-name 示例玩家 \
+    --out build/readme-web/data/dataset.json
+python -m majoul datasets --web-dir build/readme-web
+# 启动 http 指向 build/readme-web，逐视图截 .view.is-active 元素
+```
+
+推送前自查一句：`git diff --stat` 里有没有 `README.md` 与 `docs/`。没有的话，要么这次真的没改到文档，要么就是漏了。顺手过一遍 `git diff`，确认没带出真实昵称、ID 或真实数字。
+
+## 七、已知限制
+
+- **只收录金之间及以上**：牌谱屋不收银/铜之间的对局，低段位抓不到数据。
+- **不支持三麻**：Mortal 不支持。
+- **评分不跨模型版本比较**：rating 的量纲由 Q 值偏差缩放得到，没有跨版本校准。
+- **判定在服务端**：hCaptcha 由 mjai 服务端强校验，绕不过去；免费的全自动路径实测不存在（直连提交 403、纯等待不放行、无自动化标记的独立浏览器也不放行）。要么代解，要么 `--manual` 人工点。
