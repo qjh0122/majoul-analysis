@@ -1,0 +1,124 @@
+"""自查判定：门控与最小分段。
+
+这套逻辑的价值全在「不该下结论的时候不下结论」，所以测试重点不是判得准，
+而是样本不足时不许给出 AI 结论。
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from majoul import selfcheck
+
+
+def _games(n: int, *, mr_lo=70.0, mr_hi=80.0, rating_lo=80.0, rating_hi=90.0, cut: int | None = None):
+    """造一条按时间升序的对局序列；cut 之后用高值。"""
+    out = []
+    for i in range(n):
+        high = cut is not None and i >= cut
+        out.append(
+            {
+                "startTime": f"2026-01-{1 + i // 24:02d}T{i % 24:02d}:00:00",
+                "matchRate": (mr_hi if high else mr_lo) + (i % 3) * 0.4,
+                "rating": (rating_hi if high else rating_lo) + (i % 3) * 0.4,
+                "rank": 1,
+            }
+        )
+    return out
+
+
+def test_too_few_games_returns_error_not_verdict():
+    got = selfcheck.analyze(_games(40))
+    assert "error" in got
+    assert "grade" not in got
+
+
+def test_need_is_twice_the_min_segment():
+    need = max(selfcheck.DEFAULT_MIN_WINDOW, selfcheck.MIN_VERDICT_SEGMENT) * 2
+    got = selfcheck.analyze(_games(need - 1))
+    assert "error" in got
+    assert str(need) in got["error"]
+
+
+def test_short_tail_never_produces_high_confidence_verdict(monkeypatch):
+    """尾段只有 9 局时，方差维度必须标记为样本不足，不能给出「极高置信」。
+
+    锁的是「240 局自查判成极高概率 AI 辅助」那次——真正被判定的是最后 9 局。
+    """
+    games = _games(240, cut=231)  # 尾段 9 局
+    monkeypatch.setattr(
+        selfcheck,
+        "find_changepoint",
+        lambda *a, **k: {"idx": 231, "delta": 6.0, "p": 0.001, "t": 4.0, "cohenD": 1.2},
+    )
+    got = selfcheck.analyze(games)
+    assert got["n"] == 240
+    assert got["changepoint"]["nAfter"] == 9
+    assert got["dims"]["dim3"].get("insufficient") is True
+    assert "极高" not in got["grade"]
+
+
+def test_variance_dimension_is_computed_when_both_sides_are_long_enough(monkeypatch):
+    games = _games(240, cut=120)
+    monkeypatch.setattr(
+        selfcheck,
+        "find_changepoint",
+        lambda *a, **k: {"idx": 120, "delta": 10.0, "p": 0.001, "t": 4.0, "cohenD": 1.2},
+    )
+    got = selfcheck.analyze(games)
+    assert got["dims"]["dim3"].get("insufficient") is not True
+    assert got["changepoint"]["nBefore"] == 120
+    assert got["changepoint"]["nAfter"] == 120
+
+
+def test_gate_blocks_ai_verdict_when_variance_did_not_drop():
+    """方差没缩小就别谈 AI：这是整套逻辑的门控项。"""
+    grade, _ = selfcheck._verdict(confidence=0.999, var_dim={"p_value": 0.9, "var_ratio": 1.0}, delta_mr=2.0)
+    assert "AI" not in grade
+    assert grade.startswith("✓")
+
+
+def test_gate_flags_unclear_change_when_jump_is_large():
+    grade, _ = selfcheck._verdict(confidence=0.999, var_dim={"p_value": 0.9, "var_ratio": 1.0}, delta_mr=9.0)
+    assert "性质不明" in grade
+
+
+def test_insufficient_variance_dim_is_not_treated_as_dropped():
+    # insufficient 的维度不能被当成「波动塌缩了」，否则样本不足反而更容易判 AI
+    grade, _ = selfcheck._verdict(
+        confidence=0.999, var_dim={"insufficient": True, "p_value": 0.001, "var_ratio": 5.0}, delta_mr=2.0
+    )
+    assert "AI" not in grade
+
+
+def test_gate_pass_then_confidence_grades_the_verdict():
+    dropped = {"p_value": 0.001, "var_ratio": 2.0, "insufficient": False}
+    assert "极高" in selfcheck._verdict(0.97, dropped, 5.0)[0]
+    assert "高度" in selfcheck._verdict(0.85, dropped, 5.0)[0]
+    assert "轻微" in selfcheck._verdict(0.6, dropped, 5.0)[0]
+    assert selfcheck._verdict(0.2, dropped, 5.0)[0] == "无异常"
+
+
+def test_fulltime_requires_all_three_thresholds():
+    games = _games(120, mr_lo=90.0, mr_hi=90.0, rating_lo=95.0, rating_hi=95.0)
+    got = selfcheck.analyze(games)
+    assert got["fulltime"]["is_fulltime"] is True
+    assert "全程" in got["grade"]
+
+
+def test_changepoint_detector_finds_upward_jump():
+    series = np.concatenate([np.full(60, 70.0), np.full(60, 85.0)])
+    cp = selfcheck.find_changepoint(series, min_window=8)
+    assert 50 <= cp["idx"] <= 70
+    assert cp["delta"] > 10
+
+
+def test_changepoint_detector_ignores_flat_series():
+    cp = selfcheck.find_changepoint(np.full(80, 75.0), min_window=8)
+    assert cp["idx"] == -1 or cp["p"] > 0.05
+
+
+@pytest.mark.parametrize("n", [0, 1, 15])
+def test_changepoint_needs_two_windows(n):
+    assert selfcheck.find_changepoint(np.full(n, 75.0), min_window=8)["idx"] == -1

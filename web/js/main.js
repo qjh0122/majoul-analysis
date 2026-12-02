@@ -1,0 +1,520 @@
+/**
+ * 入口：筛选器绑定、视图切换、首次加载。
+ *
+ * 这里只做编排，具体渲染都在 charts.js / views.js。
+ */
+
+import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
+import { renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderTrend } from "./charts.js";
+import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable } from "./views.js";
+
+export function renderAll() {
+  const rows = applyFilters();
+  const s = computeStats(rows);
+  const dropped = ratingDropped();
+
+  document.getElementById("sampleBadge").innerHTML =
+    `样本 <b>${s.n}</b> 局 · 已分析 <b>${s.analyzedCount}</b> 局` +
+    (s.analyzedCount < s.n ? ` · ${s.n - s.analyzedCount} 局仅有元数据` : "") +
+    (dropped ? ` · 已按 Rating ≥ ${state.filters.ratingMin} 剔除 <b>${dropped}</b> 局` : "") +
+    // 1 局也能算出「一位率 0%」这种数，不给提示会被当成结论
+    (s.n > 0 && s.n < SMALL_SAMPLE ? ` · <b>样本少，比例波动大</b>` : "");
+
+  renderKpis(rows);
+  renderStats(rows);
+  renderRecent(rows);
+  renderTable(rows);
+
+  if (state.view === "overview") {
+    renderBaseline(rows);
+    renderRankChart(rows);
+    const rankTrend = renderRankTrend(rows);
+    renderRankTrendNote(rows, rankTrend);
+  }
+  if (state.view === "trend") {
+    renderTrend(rows);
+    renderMonthlyVolume(rows);
+    renderMrHist(rows);
+    renderRoomChart(rows);
+  }
+  if (state.view === "rank") {
+    renderRankPoints(rows);
+    renderStableLevel(rows);
+    renderCurrentSegment(rows);
+  }
+  if (state.view === "review") {
+    renderDecisions(rows);
+  }
+  if (state.view === "diag") {
+    renderProcessOutcome(rows);
+    renderRatingBins(rows);
+    renderSelfcheck(state.dataset?.insights, rows);
+    renderRatingHist(rows);
+    renderJunmeChart(rows);
+    renderDivergence(rows);
+  }
+}
+
+export function switchView(view) {
+  state.view = view;
+  document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b.dataset.view === view));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === `view-${view}`));
+}
+
+export function refreshCharts() {
+  Object.values(charts).forEach((c) => c.resize());
+}
+
+/* ------------------------------ 筛选器初始化 ------------------------------ */
+
+// chips 的内容随数据集变化（房间、月份都不一样），但事件只绑一次：监听挂在容器上，
+// 重建 innerHTML 不会丢监听。切换数据集时只重建 chips，不重复绑事件——
+// 否则每切一次就多一层监听，一次点击会触发多次重渲染。
+let roomHost = null;
+let timeMenuBound = false;
+
+// 数据集只抓了南场（SAPK 模式 9/12/16），所以房间标签统一带「南」。
+// 将来把东场（8/11/15）也抓进来时，这里要改成按每局的 mode 取标签，
+// 并把 room 从「房间」升级成「房间 × 场数」两个维度。
+const ROOM_SHORT = { Gold: "金", Jade: "玉", Throne: "王座", Silver: "银" };
+const roomChipLabel = (room) => `${ROOM_SHORT[room] || state.rooms[room] || room}南`;
+
+function rebuildFilterChips() {
+  const order = ["Throne", "Jade", "Gold", "Silver"];
+  const rooms = [...new Set(state.games.map((g) => g.room))].sort(
+    (a, b) => order.indexOf(a) - order.indexOf(b)
+  );
+
+  roomHost = document.getElementById("roomFilter");
+  if (!roomHost) return;
+  roomHost.innerHTML =
+    `<button class="chip is-active" data-room="">全部</button>` +
+    rooms.map((r) => `<button class="chip" data-room="${r}">${roomChipLabel(r)}</button>`).join("");
+  // 房间是单选：牌谱屋的房间筛选也只有一项生效，多选会让段位基准、安定段位
+  // 这些「必须单一房间才有意义」的卡无从取值。再点一次当前房间等于取消。
+  roomHost.onclick = (e) => {
+    const btn = e.target.closest(".chip");
+    if (!btn) return;
+    const room = btn.dataset.room;
+    state.filters.room = !room || state.filters.room === room ? "" : room;
+    syncFilterChips();
+    renderAll();
+  };
+
+  syncFilterChips();
+}
+
+/* ------------------------------ 时间筛选菜单 ------------------------------ */
+
+// 选项与牌谱屋一致：全部 / 自定起止 / 近 4·13·26·52 周 / 本月·上月·今年·去年 / 最近 100–5000 场。
+// 预设是单选；自定起止可以只填一端。菜单本身是自来状态，不依赖 state 重绘。
+function initTimeMenu() {
+  const trigger = document.getElementById("timeTrigger");
+  const menu = document.getElementById("timeMenu");
+  const dates = document.getElementById("timeDates");
+  if (!trigger || !menu) return;
+
+  const close = () => {
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  };
+  const open = () => {
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+  };
+
+  trigger.onclick = (e) => {
+    e.stopPropagation();
+    if (menu.hidden) open();
+    else close();
+  };
+
+  menu.onclick = (e) => {
+    const btn = e.target.closest(".fm-item");
+    if (!btn) return;
+    const f = state.filters.time;
+
+    if (btn.dataset.custom) {
+      f.preset = "custom";
+      if (dates) dates.hidden = false;
+      const input = document.getElementById(btn.dataset.custom === "from" ? "dateFrom" : "dateTo");
+      input?.focus();
+      syncTimeFilter();
+      renderAll();
+      return;
+    }
+
+    f.preset = btn.dataset.preset;
+    if (f.preset === "all") {
+      f.from = "";
+      f.to = "";
+    }
+    syncTimeFilter();
+    close();
+    renderAll();
+  };
+
+  on("dateFrom", "change", (e) => {
+    state.filters.time.from = e.target.value;
+    state.filters.time.preset = "custom";
+    syncTimeFilter();
+    renderAll();
+  });
+  on("dateTo", "change", (e) => {
+    state.filters.time.to = e.target.value;
+    state.filters.time.preset = "custom";
+    syncTimeFilter();
+    renderAll();
+  });
+  on("dateClear", "click", () => {
+    state.filters.time = { preset: "all", from: "", to: "" };
+    syncTimeFilter();
+    renderAll();
+  });
+
+  // document 级的关闭只绑一次，否则每切一次数据集就多一层
+  if (!timeMenuBound) {
+    timeMenuBound = true;
+    document.addEventListener("click", (e) => {
+      const host = document.getElementById("timeFilter");
+      const m = document.getElementById("timeMenu");
+      const t = document.getElementById("timeTrigger");
+      if (!host || !m || m.hidden || host.contains(e.target)) return;
+      m.hidden = true;
+      t?.setAttribute("aria-expanded", "false");
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      const m = document.getElementById("timeMenu");
+      if (!m || m.hidden) return;
+      m.hidden = true;
+      document.getElementById("timeTrigger")?.setAttribute("aria-expanded", "false");
+    });
+  }
+}
+
+export function syncTimeFilter() {
+  const f = state.filters.time;
+  const label = document.getElementById("timeLabel");
+  const menu = document.getElementById("timeMenu");
+  const dates = document.getElementById("timeDates");
+  if (label) label.textContent = timeLabel(f);
+  if (menu) {
+    menu.querySelectorAll("[data-preset]").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.preset === f.preset)
+    );
+    menu.querySelectorAll("[data-custom]").forEach((b) => {
+      const on =
+        f.preset === "custom" && (b.dataset.custom === "from" ? Boolean(f.from) : Boolean(f.to));
+      b.classList.toggle("is-active", on);
+    });
+  }
+  if (dates) dates.hidden = f.preset !== "custom";
+  const from = document.getElementById("dateFrom");
+  const to = document.getElementById("dateTo");
+  if (from && from.value !== (f.from || "")) from.value = f.from || "";
+  if (to && to.value !== (f.to || "")) to.value = f.to || "";
+}
+
+// 把 chips 的选中态与 state.filters 对齐，用于「重置」和切换数据集之后
+export function syncFilterChips() {
+  roomHost?.querySelectorAll(".chip").forEach((c) => {
+    const on = c.dataset.room === "" ? !state.filters.room : state.filters.room === c.dataset.room;
+    c.classList.toggle("is-active", on);
+  });
+  syncTimeFilter();
+}
+
+// HTML 与 JS 是分开缓存的：浏览器完全可能留着上一版 index.html、却取到新版脚本。
+// 上一版若没有某个节点，`getElementById(...).onclick = ...` 会抛 TypeError，
+// 整个 initFilters 中断 → 页面退化成「数据集加载失败」，看起来像数据坏了。
+// 所有绑定都走这里：缺节点只跳过并留一条 console 提示，不让单点失败带走整页。
+function on(id, type, handler) {
+  const el = document.getElementById(id);
+  if (!el) {
+    console.warn(`[majoul] 页面缺少 #${id}，跳过 ${type} 绑定——大概率是 index.html 还是旧缓存`);
+    return null;
+  }
+  el[`on${type}`] = handler;
+  return el;
+}
+
+export function initFilters() {
+  rebuildFilterChips();
+  initTimeMenu();
+
+  on("rankFilter", "change", (e) => {
+    state.filters.rank = e.target.value;
+    renderAll();
+  });
+
+  on("onlyAnalyzed", "change", (e) => {
+    state.filters.onlyAnalyzed = e.target.checked;
+    renderAll();
+  });
+
+  on("ratingFilter", "change", (e) => {
+    state.filters.ratingMin = e.target.value;
+    renderAll();
+  });
+
+  on("resetBtn", "click", () => resetFilters());
+
+  on("windowSelect", "change", (e) => {
+    state.window = Number(e.target.value);
+    renderAll();
+  });
+
+  on("searchInput", "input", (e) => {
+    state.search = e.target.value;
+    renderTable(applyFilters());
+  });
+
+  document.querySelectorAll("#gamesTable th.sortable").forEach((th) => {
+    th.onclick = () => {
+      const key = th.dataset.sort;
+      if (state.sort.key === key) state.sort.asc = !state.sort.asc;
+      else state.sort = { key, asc: key === "startTime" ? true : false };
+      renderTable(applyFilters());
+    };
+  });
+
+  ["nav", "mobileNav"].forEach((id) =>
+    on(id, "click", (e) => {
+      const btn = e.target.closest(".nav-item");
+      if (!btn) return;
+      switchView(btn.dataset.view);
+      renderAll();
+      refreshCharts();
+    })
+  );
+
+  // 对局表的「复盘」：直接带着这局的 uuid 落到复盘视图。
+  // 复盘页那个下拉仍然保留——它负责在复盘页内换局，不用退回表格。
+  on("gamesTable", "click", (e) => {
+    const btn = e.target.closest("[data-review]");
+    if (!btn) return;
+    state.decisionUuid = btn.dataset.review;
+    switchView("review");
+    renderAll();
+    refreshCharts();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  on("statTabs", "click", (e) => {
+    const btn = e.target.closest(".sub-tab");
+    if (!btn) return;
+    state.statTab = btn.dataset.tab;
+    renderStats(applyFilters());
+  });
+
+  on("decisionGame", "change", (e) => {
+    state.decisionUuid = e.target.value;
+    renderDecisions(applyFilters());
+  });
+
+  const drawer = document.getElementById("drawer");
+  on("methodBtn", "click", () => {
+    if (!drawer) return;
+    drawer.classList.add("is-open");
+    drawer.setAttribute("aria-hidden", "false");
+  });
+  on("drawerClose", "click", () => {
+    if (!drawer) return;
+    drawer.classList.remove("is-open");
+    drawer.setAttribute("aria-hidden", "true");
+  });
+
+  window.onresize = refreshCharts;
+}
+
+/* ------------------------------ 数据集装载 ------------------------------ */
+
+// 多份数据集的索引由 `python -m majoul datasets` 生成；没有索引时退回单文件。
+const DATASET_KEY = "majoul.dataset";
+
+async function fetchIndex() {
+  try {
+    const res = await fetch("data/index.json", { cache: "no-store" });
+    if (!res.ok) return [];
+    const body = await res.json();
+    return Array.isArray(body.datasets) ? body.datasets.filter((d) => d && d.file) : [];
+  } catch {
+    return [];
+  }
+}
+
+// 把一份 dataset 灌进 state 并刷新页头。切换数据集与单文件内联都走这里，
+// 免得两条路径各维护一份「哪几个字段要赋值」的代码。
+export function applyDataset(data) {
+  state.dataset = data;
+  state.games = data.games || [];
+  state.rooms = data.rooms || {};
+  state.decisionUuid = "";
+
+  const mainRoom = (() => {
+    const tally = new Map();
+    state.games.forEach((g) => tally.set(g.room, (tally.get(g.room) || 0) + 1));
+    const top = [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    return top ? roomName({ room: top }) : "";
+  })();
+  // 侧栏只有 168px 放文字：房间用简称（玉 / 金 / 王座），长昵称仍然会省略号
+  document.getElementById("brandSub").textContent =
+    `${data.player?.name || "未知"} · 主战${mainRoom.replace("之间", "")}`;
+  document.getElementById("sideAnalyzed").textContent = `${data.stats?.analyzed ?? 0} / ${data.stats?.total ?? 0}`;
+  document.getElementById("sideLast").textContent = data.stats?.lastGame ? fmt.day(data.stats.lastGame) : "-";
+  // 用段位视图的同一份中文标签，避免侧栏显示 St1、段位页显示圣1
+  const latestDan = data.rankPoints?.latestDanLabel || state.games.find((g) => g.dan)?.dan;
+  document.getElementById("sideDan").textContent = latestDan || "-";
+  document.getElementById("sideModel").textContent = data.model || "-";
+}
+
+export function resetFilters({ rerender = true } = {}) {
+  state.filters = {
+    room: "",
+    time: { preset: "all", from: "", to: "" },
+    rank: "",
+    onlyAnalyzed: false,
+    ratingMin: "",
+  };
+  state.search = "";
+  document.getElementById("rankFilter").value = "";
+  document.getElementById("ratingFilter").value = "";
+  document.getElementById("onlyAnalyzed").checked = false;
+  document.getElementById("searchInput").value = "";
+  syncFilterChips();
+  if (rerender) renderAll();
+}
+
+// 只有一份数据集时整个切换器隐藏——单数据集是常态，不该因为「支持多份」
+// 就在页面上多一个只能选一项的下拉框。
+function renderDatasetPicker(list) {
+  const host = document.getElementById("datasetPicker");
+  // 桌面在侧栏、手机在工具栏：侧栏在窄屏是 display:none，只留一个入口等于手机上换不了人
+  const selects = [document.getElementById("datasetSelect"), document.getElementById("datasetSelectMobile")].filter(Boolean);
+  if (!host || !selects.length) return;
+  if (list.length < 2) {
+    host.hidden = true;
+    selects.forEach((s) => {
+      s.hidden = true;
+    });
+    return;
+  }
+  host.hidden = false;
+  // 主数据集排第一项：索引按最近对局排序，朋友刚打完就会排到你前面，
+  // 下拉里第一眼看到的是别人而不是自己
+  const ordered = [...list].sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
+  const options = ordered
+    .map((d) => `<option value="${d.file}">${d.name || d.file} · ${d.games} 局</option>`)
+    .join("");
+  selects.forEach((select) => {
+    select.innerHTML = options;
+    select.value = state.datasetFile;
+    select.hidden = false;
+    select.onchange = () => {
+      loadDataset(select.value, list).catch((err) => {
+        document.getElementById("kpiGrid").innerHTML = `<div class="card">切换数据集失败：${err.message}</div>`;
+      });
+    };
+  });
+}
+
+export async function loadDataset(file, list = []) {
+  initTips();  // 事件委托只绑一次，之后 innerHTML 重建的视图自动生效
+  const res = await fetch(file, { cache: "no-store" });
+  if (!res.ok) throw new Error(`${file} 加载失败（HTTP ${res.status}）`);
+  state.datasetFile = file;
+  applyDataset(await res.json());
+  try {
+    localStorage.setItem(DATASET_KEY, file);
+  } catch {
+    // 隐私模式下 localStorage 会抛错，记不住选择不影响使用
+  }
+  renderDatasetPicker(list);
+  resetFilters({ rerender: false });
+  initFilters();
+  renderAll();
+  refreshCharts();
+}
+
+/* ------------------------------ 启动 ------------------------------ */
+
+// 页面版本校验。index.html 与 js/*.js 各自缓存，发布后可能出现「旧骨架 + 新脚本」：
+// 新脚本要绑的节点旧骨架里没有，表现就是整页一句「数据集加载失败」。
+// 缺关键节点时带 ?v= 时间戳重载一次（绕过 HTML 缓存），并用 sessionStorage 防循环。
+const SKEW_KEY = "majoul.skewReload";
+const REQUIRED_NODES = ["statTabs", "statPanels", "gamesTable", "mobileNav"];
+
+function pageIsStale() {
+  return REQUIRED_NODES.some((id) => !document.getElementById(id));
+}
+
+function reloadForStalePage() {
+  let tried = false;
+  try {
+    tried = sessionStorage.getItem(SKEW_KEY) === "1";
+  } catch {
+    // 隐私模式不让写 sessionStorage；宁可这次不重载，也不要循环刷新
+    return false;
+  }
+  if (tried) return false;
+  try {
+    sessionStorage.setItem(SKEW_KEY, "1");
+  } catch {
+    return false;
+  }
+  const url = new URL(location.href);
+  url.searchParams.set("v", String(Date.now()));
+  console.warn("[majoul] 页面骨架比脚本旧，带版本参数重载一次");
+  location.replace(url.toString());
+  return true;
+}
+
+export async function boot() {
+  // 重载后页面仍是旧的，说明缓存绕不过去：继续渲染能渲染的部分，并在页头留一句提示
+  if (pageIsStale()) {
+    if (reloadForStalePage()) return;
+    try {
+      sessionStorage.removeItem(SKEW_KEY);
+    } catch {
+      // 忽略
+    }
+  }
+
+  try {
+    // report.html 把数据集内联进页面，此时没有可切换的第二份
+    if (window.__DATASET__) {
+      applyDataset(window.__DATASET__);
+      initFilters();
+      renderAll();
+      return;
+    }
+
+    const list = await fetchIndex();
+    let file = DATA_URL;
+    if (list.length) {
+      let saved = null;
+      try {
+        saved = localStorage.getItem(DATASET_KEY);
+      } catch {
+        // 忽略：没有记忆就回到第一份
+      }
+      // 没有记忆时回主数据集（dataset.json），而不是索引里排第一的那份：
+      // 索引按「最近还在打」排序，朋友昨天打了两局就会把你的页面顶掉
+      file =
+        list.find((d) => d.file === saved)?.file ||
+        list.find((d) => d.primary)?.file ||
+        list[0].file;
+    }
+    await loadDataset(file, list);
+    if (pageIsStale()) {
+      document
+        .getElementById("sampleBadge")
+        ?.insertAdjacentHTML("beforeend", " · <b>页面为旧版本，按 Ctrl+F5 刷新</b>");
+    }
+  } catch (err) {
+    document.getElementById("kpiGrid").innerHTML = `<div class="card">数据集加载失败：${err.message}。刚更新过页面的话先按 <b>Ctrl+F5</b> 强制刷新；仍然失败再确认 <code>web/data/dataset.json</code> 存在，并通过本地服务器打开页面。</div>`;
+  }
+}
+
+boot();

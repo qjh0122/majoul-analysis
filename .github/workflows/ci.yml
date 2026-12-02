@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 安装依赖
+        run: pip install -e ".[dev]"
+
+      # 口径回归：段位公式、切段依据、占位行、副露率、自查门控
+      - name: 单元测试
+        run: python -m pytest -q
+
+      # 前端是零构建 ESM，没有打包器帮忙兜语法错误：逐个模块按 module 解析，
+      # 再把拼接结果按普通脚本解析（report.html 内联的就是这一段）
+      - name: 前端语法检查
+        run: |
+          mkdir -p build
+          for f in web/js/*.js; do
+            cp "$f" "/tmp/$(basename "$f").mjs"
+            node --check "/tmp/$(basename "$f").mjs"
+          done
+          python -c "from pathlib import Path; from majoul.bundle import bundle; Path('build/app.bundle.js').write_text(bundle(Path('web/js/main.js')), encoding='utf-8')"
+          node --check build/app.bundle.js
+
+      # 用合成数据跑通整条管线（含 sync 编排），不依赖任何私有牌谱
+      - name: 端到端（合成数据）
+        run: |
+          python -m majoul sample --out data/sample --games 60 --seed 7
+          python -m majoul sync --data-dir data/sample --no-crawl \
+            --out build/dataset.json --report-out build/report.html
+          python -c "
+          import json
+          d = json.load(open('build/dataset.json'))
+          assert d['stats']['total'] == 60, d['stats']
+          assert d['games'] and len(d['games']) == 60
+          assert d['rankPoints'] and d['rankPoints']['segments'], '段位视图缺数据'
+          assert d['insights'], '自查结论未生成'
+          print('OK', d['stats'], len(d['rankPoints']['segments']), '段')
+          "
+          python -m majoul audit --data-dir data/sample --dataset build/dataset.json

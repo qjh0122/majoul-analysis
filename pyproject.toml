@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "majoul-analysis"
+version = "1.0.0"
+description = "雀魂对局分析台：抓取牌谱、跑 Mortal 评分、生成离线报表"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "selenium>=4.15",
+    "requests>=2.31",
+    "numpy>=1.26",
+    "scipy>=1.11",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+majoul = "majoul.__main__:main"
+
+[tool.setuptools]
+packages = ["majoul"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
