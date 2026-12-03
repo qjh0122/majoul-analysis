@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,12 +108,24 @@ class Settings:
         except (TypeError, ValueError):
             raise SystemExit(f"SAPK_PLAYER_ID 不是数字：{raw_id!r}")
 
-        name = (
-            player_name
-            or _pick("SAPK_PLAYER_NAME", dotenv)
-            or (str(pid) if pid else "sample")
-        )
-        directory = Path(data_dir) if data_dir else DATA_ROOT / name
+        # 换人跑时不能沿用 .env 里那个名字，否则第二个玩家的数据集会顶着主号的名字。
+        # 显式给了 --player-id 就以它为准：先找已有数据集里的显示名，再退回 ID。
+        env_pid = _pick("SAPK_PLAYER_ID", dotenv)
+        switched = player_id is not None and str(player_id) != str(env_pid or "")
+        if player_name:
+            name = player_name
+        elif switched and pid:
+            name = known_player_name(pid) or str(pid)
+        else:
+            name = _pick("SAPK_PLAYER_NAME", dotenv) or (str(pid) if pid else "sample")
+        if data_dir:
+            directory = Path(data_dir)
+        elif pid and not (DATA_ROOT / name).exists():
+            # 目录按 ID 建（data/<id>），显示名可以是昵称；已有同名目录时沿用，
+            # 兼容早期按名字建目录的老数据。
+            directory = DATA_ROOT / str(pid)
+        else:
+            directory = DATA_ROOT / name
 
         if headless is None:
             headless = _pick("HEADLESS", dotenv, "0") == "1"
@@ -125,6 +138,35 @@ class Settings:
             headless=headless,
             captcha_key=(_pick("YESCAPTCHA_KEY", dotenv) or "").strip(),
         )
+
+
+def known_player_name(player_id: int) -> str | None:
+    """从已产出的数据集里找这个 ID 的显示名，省得每次换人都要手打昵称。
+
+    只读 ``web/data`` 下的索引与 dataset，找不到就返回 None（调用方退回 ID）。
+    """
+    candidates: list[str] = []
+
+    index = WEB_DIR / "data" / "index.json"
+    if index.exists():
+        try:
+            entries = json.loads(index.read_text(encoding="utf-8")).get("datasets") or []
+        except (OSError, ValueError):
+            entries = []
+        for item in entries:
+            if str(item.get("sapkId")) == str(player_id) and item.get("name"):
+                candidates.append(str(item["name"]))
+
+    target = WEB_DIR / "data" / f"dataset-{player_id}.json"
+    if target.exists():
+        try:
+            player = json.loads(target.read_text(encoding="utf-8")).get("player") or {}
+        except (OSError, ValueError):
+            player = {}
+        if player.get("name"):
+            candidates.append(str(player["name"]))
+
+    return candidates[0] if candidates else None
 
 
 def browser_profile(name: str) -> Path:

@@ -27,6 +27,7 @@ from pathlib import Path
 
 import requests
 
+from . import fetchcache
 from .reports import report_json_url
 
 # 与 reports.py 同理：Session 按线程各持一个，不跨线程共用
@@ -108,18 +109,9 @@ def derive(doc: dict) -> dict:
 
 
 def fetch(session: requests.Session, url: str) -> dict | None:
-    for attempt in range(3):
-        try:
-            resp = session.get(url, timeout=30)
-            if resp.status_code == 404:
-                return None
-            resp.raise_for_status()
-            return derive(resp.json())
-        except (requests.RequestException, ValueError):
-            if attempt == 2:
-                return None
-            time.sleep(1.5 * (attempt + 1))
-    return None
+    """取逐手偏离与巡目。原始 JSON 走进程内缓存，和 reports 共用一次下载。"""
+    doc = fetchcache.download(session, url)
+    return derive(doc) if doc else None
 
 
 def read_csv(path: Path) -> list[dict]:

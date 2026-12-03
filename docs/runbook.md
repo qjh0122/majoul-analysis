@@ -24,6 +24,19 @@ cp .env.example .env
 
 ## 二、三步
 
+### 0. 日常更新：一条命令
+
+```bash
+python -m majoul sync --player-id <ID> --modes 9 --no-report
+```
+
+- `--player-id` 换人不用改 `.env`；数据目录按 ID 取 `data/<ID>`，显示名沿用已有数据集里的名字
+- 产物自动落到 `web/data/dataset-<ID>.json`；主账号（`.env` 里那个）仍是 `dataset.json`
+- 只会抓新局、只评新局，已完成的跳过；回填与 dataset 全量重算（秒级）
+- 跑完看末尾的 `audit`：四层覆盖与公式复算是否全对齐
+
+剩下唯一需要手动的是发布（链接一发布就覆盖线上，不自动做）。
+
 ### 1. 抓牌谱清单
 
 ```bash
@@ -54,6 +67,7 @@ python -m majoul reports
 
 - 产物：`mortal_stats.csv`（和了 / 放铳 / 自摸 / 流局 / 立直 / 副露次数与点数）
 - 走的是结果页里 `?data=` 指向的**静态**报告 JSON，不用过验证、不消耗额度，500 局约 1 分钟
+- 和下一步 `decisions` 读的是同一个 URL，进程内共用一次下载（`majoul/fetchcache.py`），所以两步连着跑只取一遍
 - 每局都会用重建的终局分数与顺位和牌谱屋记录对一次；顺位必须完全一致，不一致会打印警告
 - 中断可续跑：已取过的 uuid 会跳过
 
