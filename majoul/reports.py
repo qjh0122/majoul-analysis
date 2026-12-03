@@ -27,6 +27,8 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 
+from . import fetchcache
+
 ORIGIN = "https://mjai.ekyu.moe"
 
 # requests.Session 不是线程安全的（官方文档明说）。按线程各持一个：既能复用连接，
@@ -381,18 +383,9 @@ def derive(doc: dict) -> dict | None:
 
 
 def fetch(session: requests.Session, url: str) -> dict | None:
-    for attempt in range(3):
-        try:
-            resp = session.get(url, timeout=30)
-            if resp.status_code == 404:
-                return None
-            resp.raise_for_status()
-            return derive(resp.json())
-        except (requests.RequestException, ValueError):
-            if attempt == 2:
-                return None
-            time.sleep(1.5 * (attempt + 1))
-    return None
+    """取一局的牌效率指标。原始 JSON 走进程内缓存，和 decisions 共用。"""
+    doc = fetchcache.download(session, url)
+    return derive(doc) if doc else None
 
 
 def read_csv(path: Path) -> list[dict]:

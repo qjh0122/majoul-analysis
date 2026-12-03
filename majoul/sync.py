@@ -134,7 +134,10 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m majoul sync",
         description="一条命令跑完：crawl → batch → reports → decisions → dataset → report",
     )
-    ap.add_argument("--data-dir", type=Path, default=None)
+    ap.add_argument("--data-dir", type=Path, default=None, help="数据目录，省略时按玩家 ID 取 data/<id>")
+    ap.add_argument("--player-id", type=int, default=None, help="牌谱屋玩家 ID；换人跑时用它，不必改 .env")
+    ap.add_argument("--player-name", default=None, help="报表显示名，省略时沿用数据集里的名字或 ID")
+    ap.add_argument("--modes", default=None, help="要抓的房间码，逗号分隔（9 金南 / 12 玉南 / 16 王座南）")
     ap.add_argument("--no-crawl", action="store_true", help="跳过抓取，只补评分与产物")
     ap.add_argument("--no-report", action="store_true", help="不打包 report.html")
     ap.add_argument("--workers", type=int, default=batch.DEFAULT_WORKERS, help=f"并发进程数（上限 {batch.MAX_WORKERS}）")
@@ -145,7 +148,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--report-out", type=Path, default=None, help="report.html 输出路径")
     args = ap.parse_args(argv)
 
-    settings = Settings.load(data_dir=args.data_dir)
+    settings = Settings.load(
+        player_id=args.player_id,
+        player_name=args.player_name,
+        data_dir=args.data_dir,
+        modes=args.modes,
+    )
+    # 用 --player-id 换人时，产物跟着 ID 走：dataset-<id>.json。
+    # 主数据集仍叫 dataset.json，前端靠它判断默认打开哪一份。
+    out = args.out
+    if out is None and args.player_id and args.player_id != Settings.load().player_id:
+        out = WEB_DIR / "data" / f"dataset-{args.player_id}.json"
     return run(
         settings,
         do_crawl=not args.no_crawl,
@@ -154,6 +167,6 @@ def main(argv: list[str] | None = None) -> int:
         rounds=args.rounds,
         limit=args.limit,
         strict=args.strict,
-        out=args.out,
+        out=out,
         report_out=args.report_out,
     )

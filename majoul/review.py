@@ -1,15 +1,17 @@
 """向 mjai.ekyu.moe 提交牌谱，取回 Mortal 评分。
 
-流程：填牌谱链接 → 选 Mortal 引擎 → 解 hCaptcha → 回填令牌并触发站点回调
+流程：填牌谱链接 → 选 Mortal 引擎 → 解验证码 → 回填令牌并触发站点回调
 → 等提交按钮可用 → 点提交 → 从结果页的 ``?data=`` 取 JSON。
 
 两处细节容易踩：
 
-* 仅回填 ``h-captcha-response`` 不够。按钮的启用绑在站点的
-  ``setReviewSubmitEnabled()`` 回调上（由 widget 的 ``data-callback`` 指定），
-  不调用它，按钮永远是灰的。
+* 仅回填令牌不够。按钮的启用绑在站点的 ``setReviewSubmitEnabled()`` 回调上
+  （由 widget 的 ``data-callback`` 指定），不调用它，按钮永远是灰的。
 * 按钮元素不能提前取一次反复查 ``is_enabled()``：页面状态一变引用就失效，
   会一直返回 False。这里每次重新读 DOM。
+
+验证码种类按页面探测：站点在 2026-12 把 hCaptcha 换成了 Cloudflare Turnstile，
+两种 widget 与令牌字段都要认（``.h-captcha`` / ``.cf-turnstile``）。
 """
 
 from __future__ import annotations
@@ -63,11 +65,21 @@ class ReviewResult:
         }
 
 
+_TOKEN_FIELDS = (
+    "textarea[name='h-captcha-response']",
+    "input[name='h-captcha-response']",
+    "textarea[name='cf-turnstile-response']",
+    "input[name='cf-turnstile-response']",
+)
+
 _FORM_STATE_JS = """
 const form = document.querySelector("form[name='reviewForm']");
 if (!form) return {found: false, enabled: false, token: 0};
 const btn = form.querySelector("button[name='submitBtn']");
-const field = form.querySelector("textarea[name='h-captcha-response'], input[name='h-captcha-response']");
+const field = form.querySelector(
+  "textarea[name='h-captcha-response'], input[name='h-captcha-response'],"
+  + " textarea[name='cf-turnstile-response'], input[name='cf-turnstile-response']"
+);
 return {
   found: true,
   enabled: Boolean(btn) && !btn.disabled,
@@ -76,8 +88,8 @@ return {
 """
 
 _INJECT_JS = """
-const token = arguments[0], callback = arguments[1];
-for (const sel of ["textarea[name='h-captcha-response']", "input[name='h-captcha-response']"]) {
+const token = arguments[0], callback = arguments[1], sels = arguments[2];
+for (const sel of sels) {
   const el = document.querySelector(sel);
   if (!el) continue;
   el.value = token;
@@ -124,6 +136,8 @@ class MortalReviewer:
         self.driver: webdriver.Edge | None = None
         self._http = requests.Session()
         self._sitekey = ""
+        self._kind = "hcaptcha"
+        self._action = ""
 
     # ── 生命周期 ────────────────────────────────────────────
 
@@ -168,15 +182,18 @@ class MortalReviewer:
 
         widget = self.driver.find_elements(
             By.CSS_SELECTOR, ".h-captcha[data-callback='setReviewSubmitEnabled']"
-        ) or self.driver.find_elements(By.CSS_SELECTOR, ".h-captcha")
+        ) or self.driver.find_elements(By.CSS_SELECTOR, ".cf-turnstile")
         if not widget:
-            raise ReviewError("页面上找不到 hCaptcha 组件，站点结构可能已变化")
+            raise ReviewError("页面上找不到验证码组件（hCaptcha / Turnstile），站点结构可能已变化")
 
-        self._sitekey = widget[0].get_attribute("data-sitekey")
-        return widget[0].get_attribute("data-callback") or "setReviewSubmitEnabled"
+        el = widget[0]
+        self._kind = "turnstile" if "cf-turnstile" in (el.get_attribute("class") or "") else "hcaptcha"
+        self._sitekey = el.get_attribute("data-sitekey")
+        self._action = el.get_attribute("data-action") or ""
+        return el.get_attribute("data-callback") or "setReviewSubmitEnabled"
 
     def _inject_token(self, token: str, callback: str) -> None:
-        self.driver.execute_script(_INJECT_JS, token, callback)
+        self.driver.execute_script(_INJECT_JS, token, callback, list(_TOKEN_FIELDS))
 
     def _wait_manual(self) -> None:
         """人工过验证：只等按钮变可点，不做任何绕过。"""
@@ -238,7 +255,7 @@ class MortalReviewer:
         if dry_run:
             state = self._form_state()
             print(
-                f"  [dry-run] 表单已填，hCaptcha sitekey={self._sitekey}，"
+                f"  [dry-run] 表单已填，{self._kind} sitekey={self._sitekey}，"
                 f"回调={callback}，按钮可用={state['enabled']}",
                 flush=True,
             )
@@ -249,8 +266,13 @@ class MortalReviewer:
         else:
             if self.solver is None:
                 raise ReviewError("未配置代解服务，且未开启 --manual")
-            token = self.solver.solve_hcaptcha(self._sitekey, self.driver.current_url)
-            print(f"  ✓ 验证码已解（令牌 {len(token)} 字符）", flush=True)
+            if self._kind == "turnstile":
+                token = self.solver.solve_turnstile(
+                    self._sitekey, self.driver.current_url, action=self._action or None
+                )
+            else:
+                token = self.solver.solve_hcaptcha(self._sitekey, self.driver.current_url)
+            print(f"  ✓ 验证码已解（{self._kind}，令牌 {len(token)} 字符）", flush=True)
             self._inject_token(token, callback)
 
         self._wait_enabled()
