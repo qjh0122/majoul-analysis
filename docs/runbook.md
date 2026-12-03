@@ -96,16 +96,16 @@ python -m majoul report      # → report.html，双击即开
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 抓取时表格 0 行，控制台 `CAP token required` / `redeem 403` | 浏览器暴露自动化标记被风控拦下 | 本项目的 `browser.make_driver` 已注入去标记脚本；若仍失败，删掉 `.cache/browser/<name>` 重试，或用有头模式 |
-| 跑评分时提交按钮恒灰 | hCaptcha 令牌为空，或站点回调没触发 | 已处理：取 `.h-captcha` 的 sitekey → 代解 → 写回 `h-captcha-response` → 调 `setReviewSubmitEnabled()`；再不行会强制解除 `disabled` |
-| `任务类型不正确` | 代解任务名写错 | 必须是小写 l 的 `HCaptchaTaskProxyless`，不是 `ProxyLess` |
+| 跑评分时提交按钮恒灰 | 验证码令牌为空，或站点回调没触发 | 已处理：探测 `.h-captcha` / `.cf-turnstile` 的 sitekey → 代解 → 写回对应字段 → 调 `setReviewSubmitEnabled()`；再不行会强制解除 `disabled` |
+| `找不到验证码组件` | 站点换了验证码厂商，或页面没加载完 | 先看页面里有没有 `.h-captcha` / `.cf-turnstile`；换厂商时改 `review._fill_form` 的探测与 `review._TOKEN_FIELDS` 的字段名 |
+| `任务类型不正确` | 代解任务名写错 | 小写 l 的 `HCaptchaTaskProxyless` / `TurnstileTaskProxyless`，不是 `ProxyLess` |
 | 提交后无返回，该局记为失败 | mjai 偶发超时 | 已在下一轮自动重试；手动补跑直接重跑 `python -m majoul batch` |
 | `找不到牌谱清单` | 没抓过，或 `SAPK_PLAYER_ID` 没填 | 先 `crawl`；或先用 `sample` 走合成数据 |
 | 报表白屏 | 直接双击了 `web/index.html` | 它需要 http；双击的应该是根目录的 `report.html` |
 | 改完前端，刷新看到的还是旧界面 | Chromium 对本地 `http.server` 的响应按 `Last-Modified` 猜新鲜期，`web/js/*.js` 整份走了磁盘缓存 | 验证脚本已调 `browser.disable_cache()`；手动看时按 Ctrl+F5，或加 `?v=时间戳` |
 | 发布后只显示「数据集加载失败：Cannot set properties of null (setting 'onclick')」 | 浏览器留着上一版 `index.html`、脚本已是新版，旧骨架缺 `#statTabs` 一类节点，`initFilters` 抛错中断 | `boot()` 会带 `?v=` 自愈重载一次，仍不行按 Ctrl+F5。写绑定一律走 `main.js` 的 `on()`，`tests/test_frontend_bindings.py` 会拦住直接赋值 |
-| 发布后只显示「数据集加载失败：Cannot set properties of null (setting 'onclick')」 | 浏览器留着上一版 `index.html`、脚本已是新版，旧骨架缺 `#statTabs` 一类节点，`initFilters` 抛错中断 | `boot()` 会带 `?v=` 自愈重载一次，仍不行按 Ctrl+F5。写绑定一律走 `main.js` 的 `on()`，`tests/test_frontend_bindings.py` 会拦住直接赋值 |
 
-**成本**：1,000 点 = ¥1，`HCaptchaTaskProxyless` 30 点/局，即 **¥0.03/局**。500 局约 ¥15。
+**成本**：1,000 点 = ¥1。hCaptcha 按价目 30 点/局；站点 2026-12 换成 Turnstile 后实测 13 局用掉 300 点，约 23 点/局（**¥0.023/局**）。500 局约 ¥12–15。
 
 ## 四、数据位置与清理
 
@@ -173,4 +173,4 @@ python -m majoul datasets --web-dir build/readme-web
 - **只收录金之间及以上**：牌谱屋不收银/铜之间的对局，低段位抓不到数据。
 - **不支持三麻**：Mortal 不支持。
 - **评分不跨模型版本比较**：rating 的量纲由 Q 值偏差缩放得到，没有跨版本校准。
-- **判定在服务端**：hCaptcha 由 mjai 服务端强校验，绕不过去；免费的全自动路径实测不存在（直连提交 403、纯等待不放行、无自动化标记的独立浏览器也不放行）。要么代解，要么 `--manual` 人工点。
+- **判定在服务端**：验证码（现为 Cloudflare Turnstile，2026-12 前是 hCaptcha）由 mjai 服务端校验，绕不过去；免费的全自动路径实测不存在（直连提交 403、纯等待不放行、无自动化标记的独立浏览器也不放行）。要么代解，要么 `--manual` 人工点。

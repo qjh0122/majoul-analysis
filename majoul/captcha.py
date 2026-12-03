@@ -1,10 +1,14 @@
-"""hCaptcha 代解（YesCaptcha）。
+"""验证码代解（YesCaptcha）。
 
-mjai 的提交表单由 hCaptcha 保护，服务端会二次校验令牌：不带令牌直接 POST
+mjai 的提交表单由验证码保护，服务端会二次校验令牌：不带令牌直接 POST
 ``/review`` 返回 403 ``invalid captcha response``，伪造令牌同样被拒。
 也就是说前端绕不过去，要么人工点，要么让机器解。
 
-这里只封装一种任务类型 ``HCaptchaTaskProxyless``：它返回校验令牌，由调用方写回表单。
+站点在 2026-12 把 hCaptcha 换成了 Cloudflare Turnstile，两种都要能解：
+
+* ``HCaptchaTaskProxyless``：返回校验令牌，由调用方写回 ``h-captcha-response``。
+* ``TurnstileTaskProxyless``：返回的令牌写回 ``cf-turnstile-response``。
+
 命名注意 ``Proxyless`` 是小写 l，写成 ``ProxyLess`` 会被服务端判为任务类型不正确。
 """
 
@@ -16,6 +20,7 @@ import requests
 
 API_BASE = "https://api.yescaptcha.com"
 TASK_TYPE = "HCaptchaTaskProxyless"
+TASK_TURNSTILE = "TurnstileTaskProxyless"
 
 
 class CaptchaError(RuntimeError):
@@ -23,7 +28,7 @@ class CaptchaError(RuntimeError):
 
 
 class YesCaptcha:
-    """最小客户端：查余额、解 hCaptcha。"""
+    """最小客户端：查余额、解 hCaptcha 与 Turnstile。"""
 
     def __init__(self, client_key: str, *, timeout: int = 180, poll: float = 3.0):
         if not client_key:
@@ -56,10 +61,19 @@ class YesCaptcha:
 
     def solve_hcaptcha(self, sitekey: str, url: str) -> str:
         """提交任务并轮询结果，返回可用于回填的令牌字符串。"""
-        created = self._post(
-            "createTask",
-            {"task": {"type": TASK_TYPE, "websiteURL": url, "websiteKey": sitekey}},
-        )
+        return self._solve({"type": TASK_TYPE, "websiteURL": url, "websiteKey": sitekey})
+
+    def solve_turnstile(
+        self, sitekey: str, url: str, *, action: str | None = None
+    ) -> str:
+        """Cloudflare Turnstile。``action`` 只在站点显式配置时才需要带。"""
+        task = {"type": TASK_TURNSTILE, "websiteURL": url, "websiteKey": sitekey}
+        if action:
+            task["pageAction"] = action
+        return self._solve(task)
+
+    def _solve(self, task: dict) -> str:
+        created = self._post("createTask", {"task": task})
         task_id = created.get("taskId")
         if not task_id:
             raise CaptchaError(f"创建任务未返回 taskId：{created}")
