@@ -9,6 +9,8 @@ export const DATA_URL = "data/dataset.json";
 export const state = {
   dataset: null,
   datasetFile: "data/dataset.json",
+  // 4p / 3p：三麻与四麻段位体系互相独立，切换的是整套数据集，不是筛选条件
+  variant: "4p",
   games: [],
   rooms: {},
   view: "overview",

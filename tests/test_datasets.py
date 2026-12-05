@@ -53,7 +53,8 @@ def test_index_entry_carries_only_summary_fields(tmp_path):
     _write_dataset(tmp_path / "data" / "dataset-b.json", name="乙")
     body = json.loads(datasets.write(tmp_path).read_text(encoding="utf-8"))
     assert set(body["datasets"][0]) == {
-        "file", "primary", "name", "sapkId", "games", "analyzed", "lastGame", "importedAt", "model",
+        "file", "primary", "variant", "name", "sapkId", "games", "analyzed",
+        "lastGame", "importedAt", "model", "roomLabel",
     }
 
 
@@ -101,7 +102,11 @@ def test_default_selection_prefers_primary_over_order(tmp_path):
     """首屏默认必须是主数据集：索引按最近对局排序，但不该由排序决定默认。"""
     root = Path(__file__).resolve().parent.parent / "web" / "js" / "main.js"
     src = root.read_text(encoding="utf-8")
-    assert "list.find((d) => d.primary)?.file" in src
+    # 先按 variant 收窄，再在候选里找 primary：三麻与四麻各有各的主数据集
+    assert "candidates.find((d) => d.primary)?.file" in src
+    assert 'path.name in ("dataset.json", "dataset-3p.json")' in (
+        Path(__file__).resolve().parent.parent / "majoul" / "datasets.py"
+    ).read_text(encoding="utf-8")
 
 
 def test_picker_has_a_mobile_entry_point(tmp_path):

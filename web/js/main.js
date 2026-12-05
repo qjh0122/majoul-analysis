@@ -6,10 +6,16 @@
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
 import { renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderTrend } from "./charts.js";
-import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable } from "./views.js";
+import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable, renderThree } from "./views.js";
 
 export function renderAll() {
   const rows = applyFilters();
+  // 三麻没有逐局记录（牌谱屋的 records 接口要验证码），所有按局统计的卡片都不成立，
+  // 只渲染聚合总览，其余视图在导航里就不出现
+  if (state.variant === "3p") {
+    renderThree(state.dataset, state.filters.room);
+    return;
+  }
   const s = computeStats(rows);
   const dropped = ratingDropped();
 
@@ -57,8 +63,20 @@ export function renderAll() {
 
 export function switchView(view) {
   state.view = view;
+  // 三麻只有总览：导航上只剩一个按钮，实际容器是 view-three
+  const target = state.variant === "3p" ? "three" : view;
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b.dataset.view === view));
-  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === `view-${view}`));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === `view-${target}`));
+}
+
+// 三麻没有逐局记录，趋势 / 对局 / 复盘 / 诊断都无从计算。导航直接裁掉，
+// 而不是留一个点进去只看到空态的入口。
+function applyNavForVariant() {
+  const onlyOverview = state.variant === "3p";
+  document.querySelectorAll(".nav-item").forEach((b) => {
+    b.hidden = onlyOverview && b.dataset.view !== "overview";
+  });
+  if (onlyOverview) switchView("overview");
 }
 
 export function refreshCharts() {
@@ -81,22 +99,46 @@ const roomChipLabel = (room) => `${ROOM_SHORT[room] || state.rooms[room] || room
 
 function rebuildFilterChips() {
   const order = ["Throne", "Jade", "Gold", "Silver"];
-  const rooms = [...new Set(state.games.map((g) => g.room))].sort(
-    (a, b) => order.indexOf(a) - order.indexOf(b)
-  );
+  const three = state.variant === "3p";
+  // 三麻没有逐局记录，房间只能从聚合的 rooms 键里取，按局数多的排前面；
+  // 四麻从对局里数，按段位高低排
+  const rooms = three
+    ? Object.keys(state.dataset?.rooms || {}).sort(
+        (a, b) =>
+          (state.dataset.rooms[b]?.count || 0) - (state.dataset.rooms[a]?.count || 0)
+      )
+    : [...new Set(state.games.map((g) => g.room))].sort(
+        (a, b) => order.indexOf(a) - order.indexOf(b)
+      );
 
   roomHost = document.getElementById("roomFilter");
   if (!roomHost) return;
-  roomHost.innerHTML =
-    `<button class="chip is-active" data-room="">全部</button>` +
-    rooms.map((r) => `<button class="chip" data-room="${r}">${roomChipLabel(r)}</button>`).join("");
-  // 房间是单选：牌谱屋的房间筛选也只有一项生效，多选会让段位基准、安定段位
-  // 这些「必须单一房间才有意义」的卡无从取值。再点一次当前房间等于取消。
+  const label = (r) =>
+    three ? (state.dataset?.rooms?.[r]?.roomLabel || r) : roomChipLabel(r);
+  // 三麻的聚合是分房间存的，没有「全部」这一档——混在一起就没有段位分可读
+  roomHost.innerHTML = three
+    ? rooms
+        .map(
+          (r) =>
+            `<button class="chip${state.filters.room === r ? " is-active" : ""}" data-room="${r}">${label(r)}</button>`
+        )
+        .join("")
+    : `<button class="chip is-active" data-room="">全部</button>` +
+      rooms.map((r) => `<button class="chip" data-room="${r}">${label(r)}</button>`).join("");
+
   roomHost.onclick = (e) => {
     const btn = e.target.closest(".chip");
     if (!btn) return;
     const room = btn.dataset.room;
-    state.filters.room = !room || state.filters.room === room ? "" : room;
+    if (three) {
+      // 三麻必须选中一个房间：没有「全部」可退
+      if (!room || state.filters.room === room) return;
+      state.filters.room = room;
+    } else {
+      // 房间是单选：牌谱屋的房间筛选也只有一项生效，多选会让段位基准、安定段位
+      // 这些「必须单一房间才有意义」的卡无从取值。再点一次当前房间等于取消。
+      state.filters.room = !room || state.filters.room === room ? "" : room;
+    }
     syncFilterChips();
     renderAll();
   };
@@ -332,6 +374,7 @@ export function initFilters() {
 
 // 多份数据集的索引由 `python -m majoul datasets` 生成；没有索引时退回单文件。
 const DATASET_KEY = "majoul.dataset";
+const VARIANT_KEY = "majoul.variant";
 
 async function fetchIndex() {
   try {
@@ -350,28 +393,44 @@ export function applyDataset(data) {
   state.dataset = data;
   state.games = data.games || [];
   state.rooms = data.rooms || {};
+  state.variant = data.variant || "4p";
   state.decisionUuid = "";
 
-  const mainRoom = (() => {
+  const three = state.variant === "3p";
+  const mainThree = three ? (data.rooms?.[data.defaultRoom] || {}) : null;
+
+  let mainRoom = "";
+  if (three) {
+    mainRoom = mainThree.roomLabel || "";
+  } else {
     const tally = new Map();
     state.games.forEach((g) => tally.set(g.room, (tally.get(g.room) || 0) + 1));
     const top = [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-    return top ? roomName({ room: top }) : "";
-  })();
+    mainRoom = top ? roomName({ room: top }) : "";
+  }
+
   // 侧栏只有 168px 放文字：房间用简称（玉 / 金 / 王座），长昵称仍然会省略号
-  document.getElementById("brandSub").textContent =
-    `${data.player?.name || "未知"} · 主战${mainRoom.replace("之间", "")}`;
-  document.getElementById("sideAnalyzed").textContent = `${data.stats?.analyzed ?? 0} / ${data.stats?.total ?? 0}`;
+  document.getElementById("brandSub").textContent = three
+    ? `${data.player?.name || "未知"} · ${mainRoom}`
+    : `${data.player?.name || "未知"} · 主战${mainRoom.replace("之间", "")}`;
+  document.getElementById("sideAnalyzed").textContent = three
+    ? "-"
+    : `${data.stats?.analyzed ?? 0} / ${data.stats?.total ?? 0}`;
   document.getElementById("sideLast").textContent = data.stats?.lastGame ? fmt.day(data.stats.lastGame) : "-";
   // 用段位视图的同一份中文标签，避免侧栏显示 St1、段位页显示圣1
-  const latestDan = data.rankPoints?.latestDanLabel || state.games.find((g) => g.dan)?.dan;
+  const latestDan = three
+    ? mainThree.level?.label
+    : (data.rankPoints?.latestDanLabel || state.games.find((g) => g.dan)?.dan);
   document.getElementById("sideDan").textContent = latestDan || "-";
-  document.getElementById("sideModel").textContent = data.model || "-";
+  document.getElementById("sideModel").textContent = three ? "-" : (data.model || "-");
+
+  applyNavForVariant();
 }
 
 export function resetFilters({ rerender = true } = {}) {
   state.filters = {
-    room: "",
+    // 三麻的聚合按房间分开存，必须选中一个；四麻默认「全部」
+    room: state.variant === "3p" ? (state.dataset?.defaultRoom || "") : "",
     time: { preset: "all", from: "", to: "" },
     rank: "",
     onlyAnalyzed: false,
@@ -386,6 +445,27 @@ export function resetFilters({ rerender = true } = {}) {
   if (rerender) renderAll();
 }
 
+// 四麻 / 三麻切换：只有索引里存在三麻数据集时才出现
+function renderVariantSwitch(list) {
+  const host = document.getElementById("variantSwitch");
+  if (!host) return;
+  const has3p = list.some((d) => (d.variant || "4p") === "3p");
+  host.hidden = !has3p;
+  if (!has3p) return;
+  host.querySelectorAll(".vs-item").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.variant === state.variant);
+    btn.onclick = () => {
+      if (btn.dataset.variant === state.variant) return;
+      const pool = list.filter((d) => (d.variant || "4p") === btn.dataset.variant);
+      const target = pool.find((d) => d.primary) || pool[0];
+      if (!target) return;
+      loadDataset(target.file, list).catch((err) => {
+        document.getElementById("kpiGrid").innerHTML = `<div class="card">切换失败：${err.message}</div>`;
+      });
+    };
+  });
+}
+
 // 只有一份数据集时整个切换器隐藏——单数据集是常态，不该因为「支持多份」
 // 就在页面上多一个只能选一项的下拉框。
 function renderDatasetPicker(list) {
@@ -393,7 +473,9 @@ function renderDatasetPicker(list) {
   // 桌面在侧栏、手机在工具栏：侧栏在窄屏是 display:none，只留一个入口等于手机上换不了人
   const selects = [document.getElementById("datasetSelect"), document.getElementById("datasetSelectMobile")].filter(Boolean);
   if (!host || !selects.length) return;
-  if (list.length < 2) {
+  // 下拉只列当前这一类的数据集：四麻和三麻的局数、段位不能放在同一个列表里比
+  const mine = list.filter((d) => (d.variant || "4p") === state.variant);
+  if (mine.length < 2) {
     host.hidden = true;
     selects.forEach((s) => {
       s.hidden = true;
@@ -403,7 +485,7 @@ function renderDatasetPicker(list) {
   host.hidden = false;
   // 主数据集排第一项：索引按最近对局排序，朋友刚打完就会排到你前面，
   // 下拉里第一眼看到的是别人而不是自己
-  const ordered = [...list].sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
+  const ordered = [...mine].sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
   const options = ordered
     .map((d) => `<option value="${d.file}">${d.name || d.file} · ${d.games} 局</option>`)
     .join("");
@@ -427,9 +509,11 @@ export async function loadDataset(file, list = []) {
   applyDataset(await res.json());
   try {
     localStorage.setItem(DATASET_KEY, file);
+    localStorage.setItem(VARIANT_KEY, state.variant);
   } catch {
     // 隐私模式下 localStorage 会抛错，记不住选择不影响使用
   }
+  renderVariantSwitch(list);
   renderDatasetPicker(list);
   resetFilters({ rerender: false });
   initFilters();
@@ -494,17 +578,22 @@ export async function boot() {
     let file = DATA_URL;
     if (list.length) {
       let saved = null;
+      let savedVariant = "4p";
       try {
         saved = localStorage.getItem(DATASET_KEY);
+        savedVariant = localStorage.getItem(VARIANT_KEY) || "4p";
       } catch {
         // 忽略：没有记忆就回到第一份
       }
-      // 没有记忆时回主数据集（dataset.json），而不是索引里排第一的那份：
+      // 只在记忆的那一类里找；该类不存在时退回全部
+      const pool = list.filter((d) => (d.variant || "4p") === savedVariant);
+      const candidates = pool.length ? pool : list;
+      // 没有记忆时回主数据集（dataset.json / dataset-3p.json），而不是索引里排第一的那份：
       // 索引按「最近还在打」排序，朋友昨天打了两局就会把你的页面顶掉
       file =
-        list.find((d) => d.file === saved)?.file ||
-        list.find((d) => d.primary)?.file ||
-        list[0].file;
+        candidates.find((d) => d.file === saved)?.file ||
+        candidates.find((d) => d.primary)?.file ||
+        candidates[0].file;
     }
     await loadDataset(file, list);
     if (pageIsStale()) {

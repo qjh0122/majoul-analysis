@@ -18,6 +18,11 @@
       </div>
     </div>
 
+    <div class="variant-switch" id="variantSwitch" hidden>
+      <button class="vs-item is-active" type="button" data-variant="4p">四麻</button>
+      <button class="vs-item" type="button" data-variant="3p">三麻</button>
+    </div>
+
     <div class="dataset-picker" id="datasetPicker" hidden>
       <label for="datasetSelect">数据集</label>
       <select id="datasetSelect"></select>
@@ -306,6 +311,41 @@
           </div>
         </div>
         <p class="note" id="divergeNote"></p>
+      </div>
+    </section>
+
+    <section class="view" id="view-three">
+      <div class="card">
+        <div class="card-head">
+          <h2>三麻概览</h2>
+          <span class="hint" id="threeScope"></span>
+        </div>
+        <div class="kpi-grid" id="threeKpis"></div>
+        <p class="note" id="threeNote"></p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>顺位分布</h2>
+            <span class="hint"><span class="tip"><span>为什么只有三档</span><button class="tip-mark" type="button" aria-label="查看三麻顺位口径" aria-expanded="false">?</button><span class="tip-body">三麻只有一位、二位、三位。随机基准平均顺位是 <b>2.0</b>，不是四麻的 2.5；一位率与三位率成对看才有意义。</span></span></span>
+          </div>
+          <div class="three-ranks" id="threeRanks"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>当前段位</h2>
+            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位口径" aria-expanded="false">?</button><span class="tip-body">三麻段位与四麻<b>互相独立</b>，各自一套段位分。起始分是满点的一半，跌破 0 掉回上一小段。三麻基准点 35000，顺位差 <code>[15, 0, −15]</code>，房间加算只加一位。</span></span></span>
+          </div>
+          <div class="three-level" id="threeLevel"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>牌效率</h2>
+          <span class="hint"><span class="tip"><span>数据来源</span><button class="tip-mark" type="button" aria-label="查看三麻牌效率口径" aria-expanded="false">?</button><span class="tip-body">三麻没有 Mortal 评分（mjai 只收四麻半庄），这里的指标是<b>牌谱屋从牌谱算的聚合值</b>，口径与四麻的 Mortal 报告不同，不要横向比较。</span></span></span>
+        </div>
+        <div class="three-stats" id="threeStats"></div>
+        <p class="note" id="threeStatsNote"></p>
       </div>
     </section>
   </main>

@@ -935,3 +935,103 @@ export function renderCurrentSegment(rows) {
       ` · 段内 ${winDelta >= 0 ? "+" : "−"}${Math.abs(winDelta)}`;
   }
 }
+
+/* ------------------------------ 三麻 ------------------------------ */
+
+// 三麻没有逐局记录，所有数字都来自牌谱屋的两个聚合接口。
+// 因此这里只摆聚合值，不画任何按局展开的图。
+export function renderThree(data, room) {
+  const host = document.getElementById("threeKpis");
+  if (!host || !data) return;
+  const t = data.rooms?.[room] || data.rooms?.[data.defaultRoom];
+  if (!t) {
+    host.innerHTML = `<div class="empty">这份数据集没有可显示的房间</div>`;
+    return;
+  }
+
+  const pct = (v) => (v == null ? "-" : `${(v * 100).toFixed(1)}%`);
+  const rates = t.rankRates || [];
+  const level = t.level || {};
+  const max = level.max || 0;
+  const score = level.score || 0;
+  const ratio = max ? Math.min(100, Math.round((score / max) * 100)) : 0;
+
+  const scope = document.getElementById("threeScope");
+  if (scope) scope.textContent = `${t.count} 局 · ${t.roomLabel}`;
+
+  host.innerHTML = `
+    <div class="kpi">
+      <div class="kpi-label">对局数</div>
+      <div class="kpi-value">${t.count}<small>局</small></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">平均顺位</div>
+      <div class="kpi-value">${t.avgRank == null ? "-" : t.avgRank.toFixed(2)}<small>基准 2.0</small></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">一位率</div>
+      <div class="kpi-value">${pct(rates[0])}</div>
+      <div class="kpi-foot">${Math.round((rates[0] || 0) * t.count)} 局</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">三位率</div>
+      <div class="kpi-value">${pct(rates[2])}</div>
+      <div class="kpi-foot">${Math.round((rates[2] || 0) * t.count)} 局</div>
+    </div>
+  `;
+
+  const note = document.getElementById("threeNote");
+  if (note) {
+    note.textContent = "三麻段位与四麻互相独立 · 无逐局记录，趋势 / 对局 / 复盘 / 诊断不提供";
+  }
+
+  const ranks = document.getElementById("threeRanks");
+  if (ranks) {
+    ranks.innerHTML = ["一位", "二位", "三位"]
+      .map((label, i) => {
+        const r = rates[i] || 0;
+        return `<div class="three-rank-row">
+          <span>${label}</span>
+          <div class="three-rank-bar"><i style="width:${(r * 100).toFixed(1)}%"></i></div>
+          <b>${(r * 100).toFixed(1)}%</b>
+        </div>`;
+      })
+      .join("");
+  }
+
+  const lv = document.getElementById("threeLevel");
+  if (lv) {
+    lv.innerHTML = `
+      <div class="lv-head">
+        <span class="lv-dan">${level.label || "-"}</span>
+        <span class="lv-score">${score} / ${max}</span>
+      </div>
+      <div class="lv-bar"><i style="width:${ratio}%"></i></div>
+      <div class="lv-foot">
+        <span>距升段 ${Math.max(0, max - score)} 分</span>
+        <span>最高 ${t.maxLevel?.label || "-"} ${t.maxLevel?.score ?? 0}</span>
+      </div>
+    `;
+  }
+
+  const stats = document.getElementById("threeStats");
+  if (stats) {
+    const ext = t.extended || {};
+    const items = [
+      ["和了率", pct(ext["和牌率"])],
+      ["放铳率", pct(ext["放铳率"])],
+      ["自摸率", pct(ext["自摸率"])],
+      ["默听率", pct(ext["默听率"])],
+      ["副露率", pct(ext["副露率"])],
+      ["立直率", pct(ext["立直率"])],
+      ["流局率", pct(ext["流局率"])],
+      ["流听率", pct(ext["流听率"])],
+      ["平均和了巡", ext["和了巡数"] == null ? "-" : ext["和了巡数"].toFixed(1)],
+      ["平均打点", ext["平均打点"] == null ? "-" : Math.round(ext["平均打点"]).toLocaleString()],
+      ["平均铳点", ext["平均铳点"] == null ? "-" : Math.round(ext["平均铳点"]).toLocaleString()],
+      ["被飞率", pct(t.negativeRate)],
+    ];
+    stats.innerHTML = items.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
+  }
+}
+
