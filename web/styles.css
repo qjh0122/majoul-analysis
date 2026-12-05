@@ -108,6 +108,51 @@ html, body {
 .nav-item:hover { background: #efeee9; color: var(--text); }
 .nav-item.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 
+/* 四麻 / 三麻：切换的是整套段位体系，不是筛选条件 */
+.variant-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 12px;
+  background: var(--surface-2, #faf9f6);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.variant-switch[hidden] { display: none; }
+.vs-item {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.vs-item.is-active { background: var(--surface); color: var(--accent); font-weight: 500; box-shadow: var(--shadow); }
+
+/* 三麻总览：没有逐局记录，只摆聚合值 */
+.three-ranks { display: flex; flex-direction: column; gap: 12px; }
+.three-rank-row { display: grid; grid-template-columns: 40px 1fr 56px; align-items: center; gap: 10px; }
+.three-rank-row span { font-size: 12px; color: var(--text-2); }
+.three-rank-bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.three-rank-bar i { display: block; height: 100%; background: var(--accent); }
+.three-rank-row b { font-size: 13px; font-weight: 600; text-align: right; }
+
+.three-level { display: flex; flex-direction: column; gap: 10px; }
+.three-level .lv-head { display: flex; align-items: baseline; gap: 8px; }
+.three-level .lv-dan { font-size: 24px; font-weight: 650; color: var(--accent); }
+.three-level .lv-score { font-size: 13px; color: var(--text-2); }
+.three-level .lv-bar { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.three-level .lv-bar i { display: block; height: 100%; background: var(--accent); }
+.three-level .lv-foot { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); }
+
+.three-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.three-stats > div { display: flex; flex-direction: column; gap: 3px; }
+.three-stats span { font-size: 11px; color: var(--text-3); }
+.three-stats b { font-size: 16px; font-weight: 600; }
+
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
 .side-row {
   display: flex; justify-content: space-between;

@@ -10,6 +10,7 @@
     dataset  生成 dataset.json
     audit    检查数据源与 dataset 是否对齐
     datasets 扫描多份数据集并生成前端索引（多数据集切换）
+    three    抓三麻聚合数据（无逐局记录）
     report   打包单文件 report.html
     sample   生成合成数据集
 
@@ -25,7 +26,7 @@ from . import __version__
 
 COMMANDS = (
     "crawl", "sync", "review", "batch", "reports", "decisions",
-    "baseline", "dataset", "datasets", "audit", "report", "sample",
+    "baseline", "dataset", "datasets", "audit", "report", "sample", "three",
 )
 
 
@@ -49,6 +50,8 @@ def _dispatch(command: str, argv: list[str]) -> int:
         from .dataset import main as run
     elif command == "datasets":
         from .datasets import main as run
+    elif command == "three":
+        from .three import main as run
     elif command == "audit":
         from .audit import main as run
     elif command == "report":

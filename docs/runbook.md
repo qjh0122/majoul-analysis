@@ -37,6 +37,33 @@ python -m majoul sync --player-id <ID> --modes 9 --no-report
 
 剩下唯一需要手动的是发布（链接一发布就覆盖线上，不自动做）。
 
+### 0.1 三麻：只抓聚合
+
+```bash
+python -m majoul three --player-id <ID>          # → web/data/dataset-3p-<ID>.json
+python -m majoul datasets                        # 重建索引
+```
+
+三麻与四麻走的是两套接口（`pl3` / `pl4`），**逐局记录要 CAP 验证码**（429 +
+`x-cap-token-required`），所以只取两个不需要验证码的聚合接口：
+
+- `player_stats`：局数、段位、段位分、顺位率、各顺位平均终局点
+- `player_extended_stats`：和了率、放铳率等九项，牌谱屋从牌谱算的聚合值
+
+因此三麻**没有** pt 走势、对局列表、复盘、诊断；页面上保留「总览」与「段位」
+两页，导航里其余按钮直接裁掉，不留点进去只有空态的入口。
+
+「段位」页不是空壳：`player_stats` 带 `rank_rates` 与 `rank_avg_score`，安定段位
+走的是和四麻同一条逐级搜索（`rankpts.search_stable_agg`，`variant="3p"`），
+只换一套常量——基准点 35000、顺位差 `[15, 0, −15]`、房间加算只加一位、
+罚分 `PENALTY_3` 更重。算出的结果与四麻不可比：三麻段位是独立体系。
+
+一个玩家可能同时有三金南与三玉南的记录（段位分各自独立），数据集里按房间存
+多份聚合，页面上用房间 chips 切换，没有「全部」这一档——混在一起就没有段位分可读。
+
+主账号的三麻数据集用 `--out web/data/dataset-3p.json`，索引里它才是 primary。
+
+
 ### 1. 抓牌谱清单
 
 ```bash

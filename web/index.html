@@ -18,6 +18,11 @@
       </div>
     </div>
 
+    <div class="variant-switch" id="variantSwitch" hidden>
+      <button class="vs-item is-active" type="button" data-variant="4p">四麻</button>
+      <button class="vs-item" type="button" data-variant="3p">三麻</button>
+    </div>
+
     <div class="dataset-picker" id="datasetPicker" hidden>
       <label for="datasetSelect">数据集</label>
       <select id="datasetSelect"></select>
@@ -308,6 +313,47 @@
         <p class="note" id="divergeNote"></p>
       </div>
     </section>
+
+    <section class="view" id="view-three">
+      <div class="kpi-grid" id="threeKpis"></div>
+      <div class="card">
+        <div class="card-head">
+          <h2>牌效率</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻牌效率的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻没有 Mortal 评分（mjai 只收四麻半庄），这里的指标是<b>牌谱屋从牌谱算的聚合值</b>，口径与四麻的 Mortal 报告不同，不要横向比较。四个页签是同一批对局的切面，分母随页签变化，写在首行。</span></span> <span id="threeEffHint"></span></span>
+        </div>
+        <div class="sub-tabs" id="threeTabs"></div>
+        <div class="summary efficiency detail-stats" id="threePanels"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>顺位分布</h2>
+          <span class="hint"><span class="tip"><span>为什么只有三档</span><button class="tip-mark" type="button" aria-label="查看三麻顺位口径" aria-expanded="false">?</button><span class="tip-body">三麻只有一位、二位、三位。随机基准每位 <b>33.3%</b>，平均顺位基准 <b>2.0</b>（四麻是 2.5）；一位率与三位率成对看才有意义。</span></span></span>
+        </div>
+        <div class="chart" id="chartThreeRank"></div>
+        <p class="note" id="threeNote"></p>
+      </div>
+    </section>
+
+    <section class="view" id="view-three-rank">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>安定段位</h2>
+            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻安定段位的口径说明" aria-expanded="false">?</button><span class="tip-body">与四麻同一条逐级搜索，只换一套表：基准点 35000、顺位差 <code>[15, 0, −15]</code>、房间加算只加一位、罚分更重。从当前段位逐级试算，取期望 pt 由正转负的那一级。<b>不足 20 局不显示</b>；跨房间沿用本房间顺位率，是上界不是预测。</span></span></span>
+          </div>
+          <div class="stable-card" id="threeStableCard"></div>
+          <p class="note" id="threeStableNote"></p>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>当前段位刻度</h2>
+            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻段位与四麻<b>互相独立</b>，各自一套段位分。起始分是满点的一半，跌破 0 掉回上一小段。这里只有当前刻度——三麻没有逐局记录，画不出段位分走势。</span></span></span>
+          </div>
+          <div class="seg-scale" id="threeSegScale"></div>
+          <p class="note" id="threeSegNote"></p>
+        </div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -357,6 +403,10 @@
       另有两项虽能算、但<b>分辨率不足</b>所以不出图：同桌强度（每高一星顺位仅 +0.06，小于滚动均位 95% 置信带宽）、最常同桌（重复对手极少，且 <code>mjai_log</code> 只有昵称没有账号 ID，重名会认错）。</p>
       <h3>数据来源</h3>
       <p>对局清单来自牌谱屋（仅收录金之间及以上），评分来自 Mortal 4.1b，牌效率与座位核对来自 Mortal 报告 JSON。段位与同桌段位从牌谱屋 Player 列的四家合并文字中按顺序提取；同桌强度只入库不出图——实测每高一星顺位仅 +0.06，小于滚动均位 95% 置信带宽。未分析的对局元数据仍然计入顺位统计，但不参与评分相关图表。「点数收支」是该局终局点数相对 25000 起手的差值，仅供单局参考——段位战结算只看顺位，点数不结转，因此不做任何跨局累加。</p>
+      <h3>三麻</h3>
+      <p>三麻是<b>另一套数据集</b>，段位与四麻互相独立，不能混算。数据来自牌谱屋 <code>pl3</code> 的两个聚合接口：逐局记录要 CAP 验证码，所以只有总览与段位两页，没有 pt 走势、对局列表、复盘与诊断。牌效率来自 <code>player_extended_stats</code>，是牌谱屋从牌谱算的聚合值，不是 Mortal，口径与四麻不同，不要横向比较。pt 换一套表：基准点 35000、顺位差 <code>[15, 0, −15]</code>、房间加算只加一位、罚分比四麻更重。安定段位走与四麻同一条逐级搜索，结果同样不可与四麻比较。</p>
+      <h3>三麻</h3>
+      <p>三麻是<b>另一套数据集</b>，段位与四麻互相独立，不能混算。数据来自牌谱屋 <code>pl3</code> 的两个聚合接口：逐局记录要 CAP 验证码，所以只有总览与段位两页，没有 pt 走势、对局列表、复盘与诊断。牌效率来自 <code>player_extended_stats</code>，是牌谱屋从牌谱算的聚合值，不是 Mortal，口径与四麻不同，不要横向比较。pt 换一套表：基准点 35000、顺位差 <code>[15, 0, −15]</code>、房间加算只加一位、罚分比四麻更重。安定段位走与四麻同一条逐级搜索，结果同样不可与四麻比较。</p>
     </div>
   </div>
 </div>

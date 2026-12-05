@@ -38,9 +38,11 @@ def _summary(path: Path) -> dict | None:
     player = data.get("player") or {}
     return {
         "file": f"data/{path.name}",
-        # 主数据集固定是 dataset.json；其余是别人的。页面默认打开主数据集，
-        # 不按「谁最近在打」排——否则朋友今天打两局，你自己的页面就被换掉了
-        "primary": path.name == "dataset.json",
+        # 主数据集固定是 dataset.json；三麻的对应 dataset-3p.json。
+        # 其余是别人的：页面默认打开主数据集，不按「谁最近在打」排
+        "primary": path.name in ("dataset.json", "dataset-3p.json"),
+        # 4p / 3p：三麻没有逐局记录，页面只保留总览，靠这个字段分组与裁剪导航
+        "variant": data.get("variant") or "4p",
         "name": player.get("name") or path.stem,
         "sapkId": player.get("sapkId"),
         "games": stats.get("total") or len(data.get("games") or []),
@@ -48,6 +50,7 @@ def _summary(path: Path) -> dict | None:
         "lastGame": stats.get("lastGame"),
         "importedAt": data.get("importedAt"),
         "model": data.get("model"),
+        "roomLabel": data.get("roomLabel"),
     }
 
 

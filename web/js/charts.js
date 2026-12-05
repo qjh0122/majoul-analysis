@@ -86,6 +86,63 @@ export function renderRankChart(rows) {
   );
 }
 
+/* ---------------------- 图 1b：三麻顺位分布（三档） ---------------------- */
+
+// 与四麻那张同一套视觉，只是少一档、基准线换成 33.3%。三麻没有逐局记录，
+// 数据直接来自牌谱屋的 rank_rates。
+export function renderThreeRankChart(data, room) {
+  const chart = ensureChart("chartThreeRank");
+  if (!chart) return;
+  const t = data?.rooms?.[room] || data?.rooms?.[data?.defaultRoom];
+  const rates = t?.rankRates || [];
+  if (!t || rates.length < 3) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: "这个房间没有顺位数据",
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    return;
+  }
+
+  chart.setOption(
+    {
+      grid: { ...baseGrid, bottom: 26 },
+      tooltip: { trigger: "axis", valueFormatter: (v) => `${v.toFixed(1)}%` },
+      xAxis: { type: "category", data: ["一位", "二位", "三位"], ...axisStyle, splitLine: { show: false } },
+      yAxis: { type: "value", ...axisStyle, axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" } },
+      series: [
+        {
+          type: "bar",
+          data: rates.map((v, i) => ({
+            value: v * 100,
+            itemStyle: { color: i === 0 ? "#1f6f5c" : i === 2 ? "#c9a227" : "#8fae9f" },
+          })),
+          barWidth: "40%",
+          label: {
+            show: true,
+            position: "top",
+            formatter: ({ value }) => `${value.toFixed(1)}%`,
+            fontSize: 11,
+            color: "#5f5e5a",
+          },
+          markLine: {
+            silent: true,
+            symbol: "none",
+            lineStyle: { color: "#b3372f", type: "dashed", width: 1 },
+            label: { formatter: "33.3% 基准", fontSize: 10, color: "#b3372f", position: "insideEndTop" },
+            data: [{ yAxis: 100 / 3 }],
+          },
+        },
+      ],
+    },
+    true
+  );
+}
+
 /* ------------------------- 图 2：滚动平均顺位 ------------------------- */
 
 // 窗口长度：20 局。少于这个数不足以谈「近期水平」，多于则对最近的状态反应太慢

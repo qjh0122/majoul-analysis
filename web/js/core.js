@@ -9,10 +9,13 @@ export const DATA_URL = "data/dataset.json";
 export const state = {
   dataset: null,
   datasetFile: "data/dataset.json",
+  // 4p / 3p：三麻与四麻段位体系互相独立，切换的是整套数据集，不是筛选条件
+  variant: "4p",
   games: [],
   rooms: {},
   view: "overview",
   statTab: "base",  // 总览「数值指标」卡的子页签：base / riichi / states / furo
+  threeTab: "base", // 三麻牌效率卡的子页签，与四麻同骨架但不是同一批指标
   // room 单选（牌谱屋的房间筛选也是单选）；time 用一个预设 + 自定起止
   filters: {
     room: "",
@@ -459,29 +462,22 @@ function danPartsJS(dan) {
 
 // 逐级搜索版安定段位。闭式解 expected/(四位率×15)−10 把「段位→罚分」当成一条
 // 等斜率直线，只在豪/圣这一段近似成立；算出超过圣3 会给出「圣127」这种不存在的
-// 段位。这里沿杰1→魂天逐级试算，每级用该级自己的罚分与主场房间（杰金、豪玉、
-// 圣玉、魂王座），魂天换 KONTEN_DELTA 固定表。
-// 期望由正转负的那一级就是答案；一路为正到魂天则返回「魂+」并给到魂天的局数。
-export function searchStableLevel(rows, room) {
+// 段位。这里沿当前段位→魂天逐级试算，每级用该级自己的罚分与主场房间，
+// 魂天换 KONTEN_DELTA 固定表。期望由正转负的那一级就是答案；一路为正到魂天
+// 则返回「魂+」并给到魂天的局数。
+//
+// 四麻与三麻共用这一份：差别只在常量表（基准点、顺位档数、罚分），
+// 所以入口收的是聚合值而不是逐局——三麻本来就没有逐局记录。
+export function searchStableAgg({ rates, deltas, startMajor, startMinor, score, room, games }) {
   const c = rankConstants();
-  if (!c || !c.levelRoom || !c.penalty || !c.maxPoints) {
-    return { insufficient: true, reason: "room", room, games: 0 };
+  if (!c || !c.levelRoom || !c.penalty || !c.maxPoints || !rates || !rates.length) {
+    return { insufficient: true, reason: "room", room, games: games || 0 };
   }
-
-  // 顺位率只用主房间的实测数据，跨房间时沿用同一组——不加折减，
-  // 所以结果是「按现在这个顺位结构一直打」的上界，图注里要写明。
-  const scoped = rows.filter(
-    (g) => g.rank >= 1 && g.rank <= 4 && g.scoreDelta != null && (!room || g.room === room)
-  );
-  const n = scoped.length;
-  if (n < SMALL_SAMPLE) return { insufficient: true, reason: "few", games: n, room };
-
-  const counts = [1, 2, 3, 4].map((r) => scoped.filter((g) => g.rank === r).length);
-  const rates = counts.map((k) => k / n);
-  if (!rates[3]) return { insufficient: true, reason: "noFourth", games: n, room };
-  const avgs = counts.map((k, i) =>
-    k ? mean(scoped.filter((g) => g.rank === i + 1).map((g) => g.scoreDelta)) : 0
-  );
+  const seats = rates.length;
+  const n = games || 0;
+  // 罚分扣在最后一位上：四麻是四位，三麻是三位。三麻没有「四位率」，
+  // 所以这里不写死 4，而是看这一套表有几档。
+  if (!rates[seats - 1]) return { insufficient: true, reason: "noFourth", games: n, room };
 
   const roomOf = (major) => c.levelRoom[major] || room;
   const maxPointOf = (major, minor) =>
@@ -493,21 +489,13 @@ export function searchStableLevel(rows, room) {
       return d ? rates.reduce((acc, r, i) => acc + r * d[i], 0) : null;
     }
     const penalty = c.penalty[(major - 1) * 3 + minor - 1];
-    return rates.reduce(
-      (acc, r, i) => acc + r * deltaPoint(here, i + 1, avgs[i], { penalty }),
-      0
-    );
+    return rates.reduce((acc, r, i) => {
+      const base =
+        Math.ceil(deltas[i] / 1000 + c.rankDelta[i]) + ((c.modeDelta[here] || [])[i] || 0);
+      return acc + r * (base - (i === seats - 1 ? penalty : 0));
+    }, 0);
   };
 
-  // 从当前段位出发，不是从杰1：牌谱屋 estimateStableLevel 也从当前 level 开始。
-  // 从杰1 起步会把「圣1 用最近 100 场的差数据」算成「杰2」——零点确实在杰段，
-  // 但玩家不会去打杰之间，这个结论没有意义。
-  const latest = [...scoped]
-    .filter((g) => g.dan)
-    .sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0];
-  const parts = latest ? danPartsJS(latest.dan) : null;
-  const startMajor = parts ? parts[0] : 3;
-  const startMinor = parts ? parts[1] : 1;
   const labelOf = (major, minor) =>
     major >= 6 ? "魂天" : `${c.levelNames[major - 1]}${minor}`;
 
@@ -515,11 +503,7 @@ export function searchStableLevel(rows, room) {
   if (first == null) return { insufficient: true, reason: "room", room, games: n };
 
   const ladder = [
-    {
-      label: labelOf(startMajor, startMinor),
-      room: roomOf(startMajor),
-      expected: Math.round(first * 100) / 100,
-    },
+    { label: labelOf(startMajor, startMinor), room: roomOf(startMajor), expected: Math.round(first * 100) / 100 },
   ];
   let crossing = null;
   const downward = first <= 0;
@@ -578,11 +562,13 @@ export function searchStableLevel(rows, room) {
     room,
     games: n,
     rates,
+    lastRate: Math.round(rates[seats - 1] * 10000) / 100,
     ladder,
     insufficient: false,
     saturated: !downward && top.expected > 0,
     belowFloor: downward && !crossing,
   };
+  if (seats === 4) out.fourthRate = Math.round(rates[3] * 10000) / 100;
 
   if (crossing && crossing.downward) {
     out.label = `${crossing.from}（${top.expected >= 0 ? "+" : ""}${top.expected.toFixed(2)}）`;
@@ -599,9 +585,10 @@ export function searchStableLevel(rows, room) {
 
   out.label = "魂+";
   out.drift = top.expected;
-  if (parts) {
-    let [major, minor] = parts;
-    let score = latest.danScore == null ? maxPointOf(major, minor) / 2 : latest.danScore;
+  if (startMajor && startMinor) {
+    let major = startMajor;
+    let minor = startMinor;
+    let here = score == null ? maxPointOf(major, minor) / 2 : score;
     let total = 0;
     for (let guard = 0; guard < 20 && major < 6; guard += 1) {
       const value = expectAt(major, minor);
@@ -609,7 +596,7 @@ export function searchStableLevel(rows, room) {
         total = null;
         break;
       }
-      total += Math.ceil(Math.max(0, maxPointOf(major, minor) - score) / value);
+      total += Math.ceil(Math.max(0, maxPointOf(major, minor) - here) / value);
       if (minor >= 3) {
         major += 1;
         minor = 1;
@@ -617,11 +604,47 @@ export function searchStableLevel(rows, room) {
         minor += 1;
       }
       if (major >= 6) break;
-      score = maxPointOf(major, minor) / 2;
+      here = maxPointOf(major, minor) / 2;
     }
     out.gamesToKonten = total;
   }
   return out;
+}
+
+// 四麻入口：从逐局聚合成顺位率与各顺位平均点数差，再交给上面的搜索。
+export function searchStableLevel(rows, room) {
+  // 顺位率只用主房间的实测数据，跨房间时沿用同一组——不加折减，
+  // 所以结果是「按现在这个顺位结构一直打」的上界，图注里要写明。
+  const scoped = rows.filter(
+    (g) => g.rank >= 1 && g.rank <= 4 && g.scoreDelta != null && (!room || g.room === room)
+  );
+  const n = scoped.length;
+  if (n < SMALL_SAMPLE) return { insufficient: true, reason: "few", games: n, room };
+
+  const counts = [1, 2, 3, 4].map((r) => scoped.filter((g) => g.rank === r).length);
+  const rates = counts.map((k) => k / n);
+  if (!rates[3]) return { insufficient: true, reason: "noFourth", games: n, room };
+  const deltas = counts.map((k, i) =>
+    k ? mean(scoped.filter((g) => g.rank === i + 1).map((g) => g.scoreDelta)) : 0
+  );
+
+  // 从当前段位出发，不是从杰1：牌谱屋 estimateStableLevel 也从当前 level 开始。
+  // 从杰1 起步会把「圣1 用最近 100 场的差数据」算成「杰2」——零点确实在杰段，
+  // 但玩家不会去打杰之间，这个结论没有意义。
+  const latest = [...scoped]
+    .filter((g) => g.dan)
+    .sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0];
+  const parts = latest ? danPartsJS(latest.dan) : null;
+
+  return searchStableAgg({
+    rates,
+    deltas,
+    startMajor: parts ? parts[0] : 3,
+    startMinor: parts ? parts[1] : 1,
+    score: latest ? latest.danScore : null,
+    room,
+    games: n,
+  });
 }
 
 const BASE_POINT_JS = 25000;
