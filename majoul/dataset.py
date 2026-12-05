@@ -18,6 +18,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from dataclasses import replace
+
 import numpy as np
 from scipy import stats
 
@@ -34,6 +36,10 @@ ROOM_LABEL = {
 }
 
 DEFAULT_OUT = ROOT / "web" / "data" / "dataset.json"
+# 合成数据的默认落点。放在 build/ 而不是 web/data/：那里是线上主数据集的位置，
+# 照 README 的快速开始跑一遍就会把它覆盖掉，且样例会带着 .env 里的真实 ID。
+SAMPLE_OUT = ROOT / "build" / "dataset-sample.json"
+SAMPLE_NAME = "示例玩家"
 
 # 每局进 dataset 的偏离条数。复盘视图是「按局看几手」，多了反而看不过来；
 # CSV 里保留全量，巡目统计的分母靠它。
@@ -334,10 +340,29 @@ def run(settings: Settings, *, out: Path = DEFAULT_OUT, print_check: bool = True
     return out
 
 
+def is_sample_dir(data_dir: Path) -> bool:
+    """数据目录是不是 ``majoul sample`` 生成的。"""
+    return "sample" in Path(data_dir).name.lower()
+
+
+def default_out(settings: Settings, *, primary_id: int | None = None) -> Path:
+    """按数据目录推断输出路径。
+
+    - 合成数据 → ``build/dataset-sample.json``，永远不碰 ``web/data/``
+    - 别人的数据集 → ``web/data/dataset-<ID>.json``
+    - 主账号 → ``web/data/dataset.json``
+    """
+    if is_sample_dir(settings.data_dir):
+        return SAMPLE_OUT
+    if settings.player_id and settings.player_id != primary_id:
+        return ROOT / "web" / "data" / f"dataset-{settings.player_id}.json"
+    return DEFAULT_OUT
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m majoul dataset", description="生成 dataset.json")
     ap.add_argument("--data-dir", type=Path, default=None, help="牌谱与评分所在目录")
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="输出路径")
+    ap.add_argument("--out", type=Path, default=None, help="输出路径，省略时按数据目录推断")
     ap.add_argument("--player-name", default=None, help="报表上显示的玩家名")
     # 多份数据集时每份属于不同玩家：不显式给 ID 会退回到 .env 里那个，
     # 于是别人的 dataset 也会写着同一个 sapkId
@@ -348,5 +373,13 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.load(
         data_dir=args.data_dir, player_name=args.player_name, player_id=args.player_id
     )
-    run(settings, out=args.out, print_check=not args.quiet)
+    if is_sample_dir(settings.data_dir):
+        # 合成数据没有真实账号：既不写 .env 里的 ID，也不用真实昵称
+        settings = replace(
+            settings,
+            player_id=None,
+            player_name=args.player_name or SAMPLE_NAME,
+        )
+    out = args.out or default_out(settings, primary_id=Settings.load().player_id)
+    run(settings, out=out, print_check=not args.quiet)
     return 0

@@ -103,6 +103,11 @@ python -m majoul audit       # 四层对账：uuid / 逐字段 / 巡目分母 / 
 python -m majoul report      # → report.html，双击即开
 ```
 
+`dataset` 的输出路径按数据目录推断，不需要手填：合成数据（目录名含 `sample`）→ `build/dataset-sample.json`，
+别人的数据集 → `web/data/dataset-<ID>.json`，主账号 → `web/data/dataset.json`。
+**合成数据永远不会写进 `web/data/`**——以前默认写那里，照 README 跑一遍样例就把线上主数据集盖掉了，
+样例会带着 `.env` 里的真实 ID。
+
 `audit` 不对齐会返回非 0，`sync` 末尾自动跑；单独跑一次适合在改过报告解析之后。
 
 ## 三、故障排查
