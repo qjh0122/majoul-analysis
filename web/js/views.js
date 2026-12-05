@@ -4,7 +4,7 @@
  * 视图只负责把已经算好的数摆到页面上，统计口径都在 core.js。
  */
 
-import { analyzedOnly, computeSegments, computeStableLevel, computeStats, danLabel, danToLevel, effTotals, fmt, mean, median, quantile, roomName, SMALL_SAMPLE, spearman, state, STABLE_MIN_GAMES } from "./core.js";
+import { analyzedOnly, computeSegments, computeStats, danLabel, effTotals, fmt, mean, median, quantile, roomName, searchStableLevel, SMALL_SAMPLE, spearman, state } from "./core.js";
 
 /* ------------------------------ 术语提示 ------------------------------ */
 
@@ -799,66 +799,76 @@ export function renderStableLevel(rows) {
   const note = document.getElementById("stableNote");
   if (!host) return;
 
-  // 安定段位只能在单一房间内算：不同房间的 pt 表不一样，混在一起没有意义。
-  // 取筛选结果里局数最多的房间，没有则退回主战房间。
+  // 顺位率取筛选结果里局数最多的房间；跨房间时沿用同一组，不加折减，
+  // 所以结果是「按现在这个顺位结构一直打」的上界，不是预测。
   const tally = new Map();
   for (const g of rows) tally.set(g.room, (tally.get(g.room) || 0) + 1);
   const room =
     [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || state.dataset?.rankPoints?.mainRoom;
-  const stable = computeStableLevel(rows, room);
+  const stable = searchStableLevel(rows, room);
   const roomLabel = { Jade: "玉之间", Gold: "金之间", Throne: "王座间" }[room] || room || "";
 
   if (!stable || stable.insufficient) {
     const have = stable?.games ?? 0;
-    // 四种原因，四种下一步。原先把它们都写成「只有 0 局金之间对局」——
-    // 金之间根本不算安定段位，那句话既错又指错了下一步
     const reason = !rows.length ? "empty" : (stable?.reason || "room");
     const title = {
       empty: "当前筛选条件下没有对局",
-      room: `「${roomLabel}」不计算安定段位`,
-      noFourth: `${have} 局${roomLabel}里没有四位局，闭式解无解`,
-      few: `当前筛选只有 ${have} 局${roomLabel}对局，不足 ${STABLE_MIN_GAMES} 局`,
+      room: `「${roomLabel}」没有可用的段位表`,
+      noFourth: `${have} 局${roomLabel}里没有四位局，期望值无解`,
+      few: `当前筛选只有 ${have} 局${roomLabel}对局，不足 ${SMALL_SAMPLE} 局`,
     }[reason];
     host.innerHTML = `<div class="empty">${title}</div>`;
     if (note) {
       note.textContent = {
         empty: "放宽时间或房间筛选后再看。",
-        room: "安定段位只对玉之间 / 王座间计算：其它房间的罚分表不同，套同一个闭式解会得到错口径的数字。",
-        noFourth: "安定段位 = 分数期望 ÷ (四位率 × 15) − 10，四位率为 0 时这个式子无解。牌谱屋遇到同样情况也不显示。",
-        few: `安定段位需要至少 ${STABLE_MIN_GAMES} 局同房间南场；样本太少时结果会随几局剧烈跳动，牌谱屋在样本不足时也不给这个数。把筛选放宽或切到「全部」即可。`,
+        room: "这个段位在牌谱屋的段位表里没有对应房间，无法逐级试算。",
+        noFourth: "四位率为 0 时期望 pt 不随段位变化，搜索找不到零点。",
+        few: `逐级搜索至少要 ${SMALL_SAMPLE} 局同房间对局，否则每一级的期望都由一两局决定。`,
       }[reason];
     }
     return;
   }
 
-  const comps = stable.components;
   // 当前段位取筛选范围内最后一局，避免「筛了旧数据却拿今天的段位比」
   const latest = [...rows]
     .filter((g) => g.dan)
     .sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0];
+  const fourth = (stable.rates[3] * 100).toFixed(1);
+  const ladderText = stable.ladder
+    .map((x) => `${x.label} ${x.expected > 0 ? "+" : ""}${x.expected}`)
+    .join(" · ");
+  const sub = stable.saturated
+    ? "按当前顺位率一直打，已超出段位表上限"
+    : stable.belowFloor
+      ? "按当前顺位率，这个房间的每一级都在掉分"
+      : "长期稳定到的段位";
+
   host.innerHTML = `
     <div class="stable-main">
       <div class="stable-value">${stable.label}</div>
-      <div class="stable-sub">在${roomLabel}一直打，长期稳定到的段位</div>
+      <div class="stable-sub">${sub}</div>
     </div>
     <div class="stable-grid">
       <div><span>样本</span><b>${stable.games} 局</b></div>
-      <div><span>分数期望</span><b>${stable.expectedPoint > 0 ? "+" : ""}${stable.expectedPoint}</b></div>
-      <div><span>四位率</span><b>${stable.fourthRate}%</b></div>
+      <div><span>四位率</span><b>${fourth}%</b></div>
+      ${
+        stable.saturated
+          ? `<div><span>漂移</span><b>+${stable.drift} pt/局</b></div>`
+          : ""
+      }
+      ${
+        stable.gamesToKonten
+          ? `<div><span>到魂天</span><b>约 ${stable.gamesToKonten} 局</b></div>`
+          : ""
+      }
       <div><span>范围末段位</span><b>${latest?.dan ? danLabel(latest.dan) : "-"}</b></div>
     </div>
-    <div class="stable-comp">各顺位平均 Pt：${comps.map((c, i) => `${["一", "二", "三", "四"][i]}位 ${c}`).join(" · ")}</div>
+    <div class="stable-comp">各段期望：${ladderText}</div>
   `;
   if (note) {
-    // 闭式解公式、为什么只对玉/王座、为什么是快照，都在标题的 ? 里
-    // 与「当前段位」比较必须换算成同一套 level 刻度；硬编码阈值只对某一段位成立
-    const curLevel = latest?.dan ? danToLevel(latest.dan) : null;
-    const above = curLevel === null ? null : stable.level > curLevel;
-    const verdict =
-      above === null ? "" : above ? " · 高于范围末段位" : " · 不高于范围末段位";
     note.textContent =
       `${stable.games} 局 ${roomLabel} · 末段位 ${latest?.dan ? danLabel(latest.dan) : "-"}` +
-      `${verdict}`;
+      ` · 逐级搜索，顺位率沿用实测、未扣对手变强`;
   }
 }
 

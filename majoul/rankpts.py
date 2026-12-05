@@ -11,9 +11,12 @@
   升段——真实升段由牌谱屋记录，比用公式推更可靠。代价是两个已知简化：
   ① 首段从 max/2 起算，若数据从某一小段中途开始，起点会偏低；
   ② dan 缺失的局被跳过，轨迹上留缺口。
-- 安定段位（estimateStableLevel2）：找使「各顺位 pt 的加权期望」为零的假想段位。
-  玉/王座用闭式解 expected/(四位率×15) − 10；它天然带上限（魂天封顶），
-  超出阶梯时表示「强到该房间的段位表已无法容纳」，是强度信号，不是错误。
+- 安定段位（estimateStableLevel）：从**当前段位**出发逐级试算，每一级用自己的罚分与
+  该级主场的房间加算（杰金 / 豪玉 / 圣玉 / 魂王座），魂天换固定表。期望由正转负的
+  相邻两级插值；一路为正到魂天 → 触顶，另给到魂天所需局数。当前段位本身为负时向下
+  搜到本房间下限为止，不跨房间——「圣1 会掉到杰之间」不是玩家会做的事。
+  闭式解 expected/(四位率×15) − 10 只保留做交叉校验：它把罚分近似成等斜率直线，
+  只在豪/圣这段成立，算出超过圣3 会给出「圣127」这种不存在的段位。
 
 交叉验证：用本数据集复算，Ms2 段从 1600 累积 +1620 到 3220（升段线 3200）、
 Ms3 段从 1800 累积 +1822 到 3622（升段线 3600）——两次升段都在升段线附近越线，
@@ -42,6 +45,18 @@ MAX_POINTS = [20, 80, 200, 600, 800, 1000, 1200, 1400, 2000, 2800, 3200, 3600, 4
 LEVEL_NAMES = "初士杰豪圣魂"
 DAN_MAJOR = {"Cl": 2, "Ex": 3, "Ms": 4, "St": 5}
 
+# 段位 → 主场房间。杰只能打金；豪可打金/玉；圣可打玉/王座；魂只能打王座。
+# 逐级搜索时按这张表换房间，而不是一路用当前房间的加算——否则越往上算越离谱。
+LEVEL_ROOM = {3: "Gold", 4: "Jade", 5: "Jade", 6: "Throne"}
+# 各房间的最低段位。向下搜索到此为止——「圣1 会掉到杰之间」不是玩家会做的事，
+# 牌谱屋的 estimateStableLevel 也只在单一 mode 允许的段位里搜。
+LEVEL_FLOOR = {"Gold": (3, 1), "Jade": (4, 1), "Throne": (5, 1)}
+# 魂天不吃「终局点数 + 顺位」公式，改用固定表；这正是闭式解在魂天失控的原因
+KONTEN_DELTA = {"Throne": [50, 20, -20, -50]}
+KONTEN_MAJOR = 6
+KONTEN_MAX_POINTS = 2000
+STABLE_MIN_GAMES = 100
+
 
 def constants() -> dict:
     """公式常量，供前端在两处共用。
@@ -57,6 +72,10 @@ def constants() -> dict:
         "maxPoints": MAX_POINTS,
         "danMajor": DAN_MAJOR,
         "levelNames": LEVEL_NAMES,
+        "levelRoom": LEVEL_ROOM,
+        "levelFloor": LEVEL_FLOOR,
+        "kontenDelta": KONTEN_DELTA,
+        "kontenMaxPoints": KONTEN_MAX_POINTS,
     }
 
 
@@ -173,6 +192,173 @@ def build_segments(games: list[dict]) -> list[dict]:
     return segments
 
 
+def level_room(major: int, minor: int, fallback: str | None = None) -> str:
+    """该段位主场的房间。未知段位退回 fallback（通常是数据里的主战房间）。"""
+    return LEVEL_ROOM.get(major, fallback or "Jade")
+
+
+def expected_point(
+    rates: list[float], avgs: list[float], major: int, minor: int, room: str
+) -> float | None:
+    """按「某一级自己的规则」算每局期望 pt。
+
+    罚分随段位变、房间加算随房间变、魂天换固定表——闭式解把这三件事都当成常数，
+    所以一旦算出超过圣 3，它给的数字（例如「圣127」）没有意义。
+    """
+    if major >= KONTEN_MAJOR:
+        deltas = KONTEN_DELTA.get(room)
+        return None if not deltas else sum(rates[i] * deltas[i] for i in range(4))
+    if room not in MODE_DELTA:
+        return None
+    penalty = penalty_point(major, minor)
+    total = 0.0
+    for i in range(4):
+        value = math.ceil((avgs[i] - BASE_POINT) / 1000 + RANK_DELTA[i]) + MODE_DELTA[room][i]
+        if i == 3:
+            value -= penalty
+        total += rates[i] * value
+    return total
+
+
+def games_to_konten(
+    rates: list[float], avgs: list[float], major: int, minor: int, score: float
+) -> int | None:
+    """从当前段位与段内分出发，按各级期望 pt 累加，走到魂天要多少局。
+
+    只在「一路为正」时才有意义；中途某一级期望 ≤ 0，就永远到不了。
+    """
+    total = 0
+    for _ in range(20):
+        if major >= KONTEN_MAJOR:
+            return total
+        expect = expected_point(rates, avgs, major, minor, level_room(major, minor))
+        if not expect or expect <= 0:
+            return None
+        total += math.ceil(max(0.0, max_point(major, minor) - score) / expect)
+        major, minor = (major + 1, 1) if minor >= 3 else (major, minor + 1)
+        if major >= KONTEN_MAJOR:
+            return total
+        score = starting_point(major, minor)
+    return None
+
+
+def search_stable_level(
+    games: list[dict], room: str | None = None, *, min_games: int = STABLE_MIN_GAMES
+) -> dict | None:
+    """逐级搜索安定段位（牌谱屋 estimateStableLevel 的口径）。
+
+    从杰1 到魂天逐级算期望 pt，每一级用自己的罚分与该段位主场的房间加算；
+    取「由正转负」的相邻两级插值。到魂天仍为正 → 触顶，另给到魂天的局数。
+    """
+    rows = [g for g in games if g.get("rank") in (1, 2, 3, 4) and g.get("scoreDelta") is not None]
+    if room:
+        rows = [g for g in rows if g.get("room") == room]
+    n = len(rows)
+    if n < min_games:
+        return {"insufficient": True, "reason": "few", "games": n, "room": room}
+    counts = [sum(1 for g in rows if g["rank"] == r) for r in (1, 2, 3, 4)]
+    rates = [c / n for c in counts]
+    if not rates[3]:
+        return {"insufficient": True, "reason": "noFourth", "games": n, "room": room}
+    avgs = [
+        st.mean(BASE_POINT + g["scoreDelta"] for g in rows if g["rank"] == r) if counts[r - 1] else BASE_POINT
+        for r in (1, 2, 3, 4)
+    ]
+
+    latest = next(
+        (g for g in sorted(rows, key=lambda x: x.get("startTime") or "", reverse=True) if g.get("dan")),
+        None,
+    )
+    parts = dan_parts(latest["dan"]) if latest and latest.get("dan") else None
+    start_major, start_minor = parts if parts else (3, 1)
+    start_score = latest.get("danScore") if latest else None
+
+    def step_at(major: int, minor: int) -> dict | None:
+        room_here = level_room(major, minor, room)
+        value = expected_point(rates, avgs, major, minor, room_here)
+        if value is None:
+            return None
+        label = f"{LEVEL_NAMES[major - 1]}{minor}" if major < KONTEN_MAJOR else "魂天"
+        return {"label": label, "room": room_here, "expected": round(value, 2)}
+
+    # 从当前段位出发，不是从杰1。牌谱屋 estimateStableLevel 也从 metadata.level 开始：
+    # 从杰1 起步会把「圣1 用最近 100 场的差数据」算成「杰2」——零点确实在杰段，
+    # 但玩家不会去打杰之间，这个结论没有意义。
+    first = step_at(start_major, start_minor)
+    ladder: list[dict] = [first] if first else []
+    crossing: dict | None = None
+    downward = bool(first and first["expected"] <= 0)
+
+    if first and not downward:
+        major, minor = start_major, start_minor
+        while major < KONTEN_MAJOR:
+            major, minor = (major + 1, 1) if minor >= 3 else (major, minor + 1)
+            here = step_at(major, minor)
+            if here is None:
+                break
+            ladder.append(here)
+            prev = ladder[-2]
+            if prev["expected"] > 0 >= here["expected"]:
+                span = prev["expected"] - here["expected"]
+                crossing = {
+                    "from": prev["label"],
+                    "to": here["label"],
+                    "frac": round(prev["expected"] / span, 4) if span else 0.0,
+                    "crossRoom": prev["room"] != here["room"],
+                }
+                break
+    elif first:
+        # 当前段位为负 → 向下走，到该房间下限为止。不跨房间：
+        # 「你会掉到杰之间」不是玩家会做的事，牌谱屋也只在单一 mode 内搜。
+        floor = LEVEL_FLOOR.get(level_room(start_major, start_minor, room), (3, 1))
+        m, k = start_major, start_minor
+        while (m, k) != floor:
+            m, k = (m - 1, 3) if k <= 1 else (m, k - 1)
+            here = step_at(m, k)
+            if here is None:
+                break
+            ladder.append(here)
+            if here["expected"] > 0:
+                crossing = {
+                    "from": here["label"],
+                    "to": here["label"],
+                    "frac": 0.0,
+                    "crossRoom": False,
+                    "downward": True,
+                }
+                break
+
+    top = ladder[-1] if ladder else None
+    saturated = bool(not downward and top and top["expected"] > 0)
+    below_floor = bool(downward and not crossing)
+
+    out: dict = {
+        "room": room,
+        "games": n,
+        "rates": [round(r, 4) for r in rates],
+        "fourthRate": round(rates[3] * 100, 2),
+        "start": f"{LEVEL_NAMES[start_major - 1]}{start_minor}",
+        "ladder": ladder,
+        "saturated": saturated,
+        "belowFloor": below_floor,
+    }
+    if crossing and crossing.get("downward"):
+        out["label"] = f"{crossing['from']}（{top['expected']:+.2f}）"
+    elif crossing:
+        out["label"] = f"{crossing['from']}+{crossing['frac']:.2f}"
+        out["crossRoom"] = crossing["crossRoom"]
+    elif saturated:
+        out["label"] = "魂+"
+        out["drift"] = round(top["expected"], 2)
+        if start_score is not None:
+            out["gamesToKonten"] = games_to_konten(
+                rates, avgs, start_major, start_minor, float(start_score)
+            )
+    else:
+        out["label"] = f"{ladder[-1]['label']}-"
+    return out
+
+
 def stable_level(games: list[dict], room: str | None = None) -> dict | None:
     """安定段位（牌谱屋 estimateStableLevel2 口径）。
 
@@ -248,6 +434,10 @@ def build(games: list[dict]) -> dict | None:
     main_room = max(by_room, key=by_room.get) if by_room else None
 
     stable = stable_level(games, main_room)
+    # 逐级搜索版：跨房间、逐级罚分，能把「强到超出当前房间」算成魂+ 与到魂天的局数
+    stable_search = search_stable_level(games, main_room)
+    # 逐级搜索版：跨房间、逐级罚分，能把「强到超出当前房间」算成魂+ 与到魂天的局数
+    stable_search = search_stable_level(games, main_room)
 
     # uuids 只服务于 game_scores()，不进产物
     for seg in segments:
@@ -261,6 +451,7 @@ def build(games: list[dict]) -> dict | None:
         "latestDan": latest["dan"] if latest else None,
         "latestDanLabel": dan_label(latest["dan"]) if latest else None,
         "stable": stable,
+        "stableSearch": stable_search,
         # 前端按筛选重算时要用同一套常量表
         "constants": constants(),
         "scope": "牌谱屋四麻南场公开公式，按终局点数与顺位反推每段 pt",
