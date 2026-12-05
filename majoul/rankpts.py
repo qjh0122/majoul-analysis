@@ -452,7 +452,6 @@ def build(games: list[dict]) -> dict | None:
         "latestDanLabel": dan_label(latest["dan"]) if latest else None,
         "stable": stable,
         "stableSearch": stable_search,
-        "stableSearch": stable_search,
         # 前端按筛选重算时要用同一套常量表
         "constants": constants(),
         "scope": "牌谱屋四麻南场公开公式，按终局点数与顺位反推每段 pt",
