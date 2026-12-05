@@ -449,4 +449,179 @@ export function computeStableLevel(rows, room) {
   };
 }
 
+function danPartsJS(dan) {
+  const c = rankConstants();
+  if (!c || !dan || dan.length < 3) return null;
+  const major = c.danMajor[dan.slice(0, 2)];
+  const minor = parseInt(dan[2], 10);
+  return major && minor >= 1 && minor <= 3 ? [major, minor] : null;
+}
+
+// 逐级搜索版安定段位。闭式解 expected/(四位率×15)−10 把「段位→罚分」当成一条
+// 等斜率直线，只在豪/圣这一段近似成立；算出超过圣3 会给出「圣127」这种不存在的
+// 段位。这里沿杰1→魂天逐级试算，每级用该级自己的罚分与主场房间（杰金、豪玉、
+// 圣玉、魂王座），魂天换 KONTEN_DELTA 固定表。
+// 期望由正转负的那一级就是答案；一路为正到魂天则返回「魂+」并给到魂天的局数。
+export function searchStableLevel(rows, room) {
+  const c = rankConstants();
+  if (!c || !c.levelRoom || !c.penalty || !c.maxPoints) {
+    return { insufficient: true, reason: "room", room, games: 0 };
+  }
+
+  // 顺位率只用主房间的实测数据，跨房间时沿用同一组——不加折减，
+  // 所以结果是「按现在这个顺位结构一直打」的上界，图注里要写明。
+  const scoped = rows.filter(
+    (g) => g.rank >= 1 && g.rank <= 4 && g.scoreDelta != null && (!room || g.room === room)
+  );
+  const n = scoped.length;
+  if (n < SMALL_SAMPLE) return { insufficient: true, reason: "few", games: n, room };
+
+  const counts = [1, 2, 3, 4].map((r) => scoped.filter((g) => g.rank === r).length);
+  const rates = counts.map((k) => k / n);
+  if (!rates[3]) return { insufficient: true, reason: "noFourth", games: n, room };
+  const avgs = counts.map((k, i) =>
+    k ? mean(scoped.filter((g) => g.rank === i + 1).map((g) => g.scoreDelta)) : 0
+  );
+
+  const roomOf = (major) => c.levelRoom[major] || room;
+  const maxPointOf = (major, minor) =>
+    major >= 6 ? c.kontenMaxPoints || 2000 : c.maxPoints[(major - 1) * 3 + minor - 1];
+  const expectAt = (major, minor) => {
+    const here = roomOf(major);
+    if (major >= 6) {
+      const d = c.kontenDelta && c.kontenDelta[here];
+      return d ? rates.reduce((acc, r, i) => acc + r * d[i], 0) : null;
+    }
+    const penalty = c.penalty[(major - 1) * 3 + minor - 1];
+    return rates.reduce(
+      (acc, r, i) => acc + r * deltaPoint(here, i + 1, avgs[i], { penalty }),
+      0
+    );
+  };
+
+  // 从当前段位出发，不是从杰1：牌谱屋 estimateStableLevel 也从当前 level 开始。
+  // 从杰1 起步会把「圣1 用最近 100 场的差数据」算成「杰2」——零点确实在杰段，
+  // 但玩家不会去打杰之间，这个结论没有意义。
+  const latest = [...scoped]
+    .filter((g) => g.dan)
+    .sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0];
+  const parts = latest ? danPartsJS(latest.dan) : null;
+  const startMajor = parts ? parts[0] : 3;
+  const startMinor = parts ? parts[1] : 1;
+  const labelOf = (major, minor) =>
+    major >= 6 ? "魂天" : `${c.levelNames[major - 1]}${minor}`;
+
+  const first = expectAt(startMajor, startMinor);
+  if (first == null) return { insufficient: true, reason: "room", room, games: n };
+
+  const ladder = [
+    {
+      label: labelOf(startMajor, startMinor),
+      room: roomOf(startMajor),
+      expected: Math.round(first * 100) / 100,
+    },
+  ];
+  let crossing = null;
+  const downward = first <= 0;
+
+  if (!downward) {
+    let major = startMajor;
+    let minor = startMinor;
+    while (major < 6) {
+      if (minor >= 3) {
+        major += 1;
+        minor = 1;
+      } else {
+        minor += 1;
+      }
+      const value = expectAt(major, minor);
+      if (value == null) break;
+      ladder.push({
+        label: labelOf(major, minor),
+        room: roomOf(major),
+        expected: Math.round(value * 100) / 100,
+      });
+      const prev = ladder[ladder.length - 2];
+      if (prev.expected > 0 && value <= 0) {
+        crossing = { from: prev.label, frac: prev.expected / (prev.expected - value) };
+        break;
+      }
+    }
+  } else {
+    // 当前段位为负 → 向下走，到该房间下限为止。不跨房间：
+    // 「你会掉到杰之间」不是玩家会做的事，牌谱屋也只在单一 mode 内搜。
+    const floor = (c.levelFloor && c.levelFloor[roomOf(startMajor)]) || [3, 1];
+    let major = startMajor;
+    let minor = startMinor;
+    for (let guard = 0; guard < 20; guard += 1) {
+      if (major === floor[0] && minor === floor[1]) break;
+      if (minor <= 1) {
+        major -= 1;
+        minor = 3;
+      } else {
+        minor -= 1;
+      }
+      if (major < 3) break;
+      const value = expectAt(major, minor);
+      if (value == null) break;
+      const label = labelOf(major, minor);
+      ladder.push({ label, room: roomOf(major), expected: Math.round(value * 100) / 100 });
+      if (value > 0) {
+        crossing = { from: label, frac: 0, downward: true };
+        break;
+      }
+    }
+  }
+
+  const top = ladder[ladder.length - 1];
+  const out = {
+    room,
+    games: n,
+    rates,
+    ladder,
+    insufficient: false,
+    saturated: !downward && top.expected > 0,
+    belowFloor: downward && !crossing,
+  };
+
+  if (crossing && crossing.downward) {
+    out.label = `${crossing.from}（${top.expected >= 0 ? "+" : ""}${top.expected.toFixed(2)}）`;
+    return out;
+  }
+  if (crossing) {
+    out.label = `${crossing.from}+${crossing.frac.toFixed(2)}`;
+    return out;
+  }
+  if (out.belowFloor) {
+    out.label = `${top.label}-`;
+    return out;
+  }
+
+  out.label = "魂+";
+  out.drift = top.expected;
+  if (parts) {
+    let [major, minor] = parts;
+    let score = latest.danScore == null ? maxPointOf(major, minor) / 2 : latest.danScore;
+    let total = 0;
+    for (let guard = 0; guard < 20 && major < 6; guard += 1) {
+      const value = expectAt(major, minor);
+      if (!value || value <= 0) {
+        total = null;
+        break;
+      }
+      total += Math.ceil(Math.max(0, maxPointOf(major, minor) - score) / value);
+      if (minor >= 3) {
+        major += 1;
+        minor = 1;
+      } else {
+        minor += 1;
+      }
+      if (major >= 6) break;
+      score = maxPointOf(major, minor) / 2;
+    }
+    out.gamesToKonten = total;
+  }
+  return out;
+}
+
 const BASE_POINT_JS = 25000;

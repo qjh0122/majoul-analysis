@@ -59,12 +59,14 @@ def test_stats_card_separates_empty_filter_from_missing_backfill() -> None:
 def test_stable_level_reports_why_it_cannot_compute() -> None:
     """四种原因（筛空 / 房间不适用 / 没有四位局 / 局数不够）以前都写成「只有 0 局」。"""
     for reason in ('reason: "room"', 'reason: "few"', 'reason: "noFourth"'):
-        assert reason in CORE, f"computeStableLevel 缺少 {reason}"
+        assert reason in CORE, f"searchStableLevel 缺少 {reason}"
     block = VIEWS[VIEWS.index("export function renderStableLevel") :]
-    head = block[: block.index("const comps = stable.components")]
+    head = block[: block.index("const ladderText")]
     for key in ("empty", "room", "noFourth", "few"):
         assert key + ":" in head, f"安定段位空态缺少 {key} 分支"
-    assert "不计算安定段位" in head
+    # 金之间现在也能算（逐级搜索），所以不再写「不计算安定段位」；
+    # 只在牌谱屋的表里找不到对应房间时才报错
+    assert "没有可用的段位表" in head
 
 
 def test_baseline_deltas_are_not_coloured_on_small_samples() -> None:

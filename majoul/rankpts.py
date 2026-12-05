@@ -11,9 +11,12 @@
   升段——真实升段由牌谱屋记录，比用公式推更可靠。代价是两个已知简化：
   ① 首段从 max/2 起算，若数据从某一小段中途开始，起点会偏低；
   ② dan 缺失的局被跳过，轨迹上留缺口。
-- 安定段位（estimateStableLevel2）：找使「各顺位 pt 的加权期望」为零的假想段位。
-  玉/王座用闭式解 expected/(四位率×15) − 10；它天然带上限（魂天封顶），
-  超出阶梯时表示「强到该房间的段位表已无法容纳」，是强度信号，不是错误。
+- 安定段位（estimateStableLevel）：从**当前段位**出发逐级试算，每一级用自己的罚分与
+  该级主场的房间加算（杰金 / 豪玉 / 圣玉 / 魂王座），魂天换固定表。期望由正转负的
+  相邻两级插值；一路为正到魂天 → 触顶，另给到魂天所需局数。当前段位本身为负时向下
+  搜到本房间下限为止，不跨房间——「圣1 会掉到杰之间」不是玩家会做的事。
+  闭式解 expected/(四位率×15) − 10 只保留做交叉校验：它把罚分近似成等斜率直线，
+  只在豪/圣这段成立，算出超过圣3 会给出「圣127」这种不存在的段位。
 
 交叉验证：用本数据集复算，Ms2 段从 1600 累积 +1620 到 3220（升段线 3200）、
 Ms3 段从 1800 累积 +1822 到 3622（升段线 3600）——两次升段都在升段线附近越线，
@@ -45,6 +48,9 @@ DAN_MAJOR = {"Cl": 2, "Ex": 3, "Ms": 4, "St": 5}
 # 段位 → 主场房间。杰只能打金；豪可打金/玉；圣可打玉/王座；魂只能打王座。
 # 逐级搜索时按这张表换房间，而不是一路用当前房间的加算——否则越往上算越离谱。
 LEVEL_ROOM = {3: "Gold", 4: "Jade", 5: "Jade", 6: "Throne"}
+# 各房间的最低段位。向下搜索到此为止——「圣1 会掉到杰之间」不是玩家会做的事，
+# 牌谱屋的 estimateStableLevel 也只在单一 mode 允许的段位里搜。
+LEVEL_FLOOR = {"Gold": (3, 1), "Jade": (4, 1), "Throne": (5, 1)}
 # 魂天不吃「终局点数 + 顺位」公式，改用固定表；这正是闭式解在魂天失控的原因
 KONTEN_DELTA = {"Throne": [50, 20, -20, -50]}
 KONTEN_MAJOR = 6
@@ -67,6 +73,7 @@ def constants() -> dict:
         "danMajor": DAN_MAJOR,
         "levelNames": LEVEL_NAMES,
         "levelRoom": LEVEL_ROOM,
+        "levelFloor": LEVEL_FLOOR,
         "kontenDelta": KONTEN_DELTA,
         "kontenMaxPoints": KONTEN_MAX_POINTS,
     }
@@ -266,33 +273,64 @@ def search_stable_level(
     start_major, start_minor = parts if parts else (3, 1)
     start_score = latest.get("danScore") if latest else None
 
-    ladder: list[dict] = []
+    def step_at(major: int, minor: int) -> dict | None:
+        room_here = level_room(major, minor, room)
+        value = expected_point(rates, avgs, major, minor, room_here)
+        if value is None:
+            return None
+        label = f"{LEVEL_NAMES[major - 1]}{minor}" if major < KONTEN_MAJOR else "魂天"
+        return {"label": label, "room": room_here, "expected": round(value, 2)}
+
+    # 从当前段位出发，不是从杰1。牌谱屋 estimateStableLevel 也从 metadata.level 开始：
+    # 从杰1 起步会把「圣1 用最近 100 场的差数据」算成「杰2」——零点确实在杰段，
+    # 但玩家不会去打杰之间，这个结论没有意义。
+    first = step_at(start_major, start_minor)
+    ladder: list[dict] = [first] if first else []
     crossing: dict | None = None
-    for major in range(3, KONTEN_MAJOR + 1):
-        for minor in (1,) if major >= KONTEN_MAJOR else (1, 2, 3):
-            room_here = level_room(major, minor, room)
-            value = expected_point(rates, avgs, major, minor, room_here)
-            if value is None:
-                continue
-            label = f"{LEVEL_NAMES[major - 1]}{minor}" if major < KONTEN_MAJOR else "魂天"
-            ladder.append({"label": label, "room": room_here, "expected": round(value, 2)})
-            if len(ladder) > 1 and ladder[-2]["expected"] > 0 >= value:
-                prev = ladder[-2]
-                span = prev["expected"] - value
+    downward = bool(first and first["expected"] <= 0)
+
+    if first and not downward:
+        major, minor = start_major, start_minor
+        while major < KONTEN_MAJOR:
+            major, minor = (major + 1, 1) if minor >= 3 else (major, minor + 1)
+            here = step_at(major, minor)
+            if here is None:
+                break
+            ladder.append(here)
+            prev = ladder[-2]
+            if prev["expected"] > 0 >= here["expected"]:
+                span = prev["expected"] - here["expected"]
                 crossing = {
                     "from": prev["label"],
-                    "to": label,
+                    "to": here["label"],
                     "frac": round(prev["expected"] / span, 4) if span else 0.0,
-                    "crossRoom": prev["room"] != room_here,
+                    "crossRoom": prev["room"] != here["room"],
                 }
                 break
-        if crossing:
-            break
+    elif first:
+        # 当前段位为负 → 向下走，到该房间下限为止。不跨房间：
+        # 「你会掉到杰之间」不是玩家会做的事，牌谱屋也只在单一 mode 内搜。
+        floor = LEVEL_FLOOR.get(level_room(start_major, start_minor, room), (3, 1))
+        m, k = start_major, start_minor
+        while (m, k) != floor:
+            m, k = (m - 1, 3) if k <= 1 else (m, k - 1)
+            here = step_at(m, k)
+            if here is None:
+                break
+            ladder.append(here)
+            if here["expected"] > 0:
+                crossing = {
+                    "from": here["label"],
+                    "to": here["label"],
+                    "frac": 0.0,
+                    "crossRoom": False,
+                    "downward": True,
+                }
+                break
 
     top = ladder[-1] if ladder else None
-    bottom = ladder[0] if ladder else None
-    saturated = bool(top and top["expected"] > 0)
-    below_floor = bool(bottom and bottom["expected"] <= 0)
+    saturated = bool(not downward and top and top["expected"] > 0)
+    below_floor = bool(downward and not crossing)
 
     out: dict = {
         "room": room,
@@ -304,7 +342,9 @@ def search_stable_level(
         "saturated": saturated,
         "belowFloor": below_floor,
     }
-    if crossing:
+    if crossing and crossing.get("downward"):
+        out["label"] = f"{crossing['from']}（{top['expected']:+.2f}）"
+    elif crossing:
         out["label"] = f"{crossing['from']}+{crossing['frac']:.2f}"
         out["crossRoom"] = crossing["crossRoom"]
     elif saturated:
@@ -315,7 +355,7 @@ def search_stable_level(
                 rates, avgs, start_major, start_minor, float(start_score)
             )
     else:
-        out["label"] = f"{bottom['label']}-"
+        out["label"] = f"{ladder[-1]['label']}-"
     return out
 
 

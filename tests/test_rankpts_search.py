@@ -107,3 +107,33 @@ def test_search_agrees_with_closed_form_on_jade():
 
     # 闭式解不扣罚分、搜索版逐级扣，允许 0.3 个小段的差
     assert abs(search_idx - closed_idx) < 0.3
+
+
+def test_search_starts_from_current_level_not_from_jie1():
+    """圣1 的差数据不该被算成「杰2」。
+
+    从杰1 起步时，四位率 30% 的顺位结构会在杰段找到零点（杰段罚分只有 80–120），
+    于是给出「杰2」——数学上成立，但玩家不会去打杰之间，这个结论没有意义。
+    搜索必须从当前段位出发，向下也只走到本房间下限。
+    """
+    games = _games([34, 18, 18, 30], [42308, 31820, 21450, 1575], dan="St1", dan_score=2000)
+
+    out = rankpts.search_stable_level(games, "Jade")
+
+    assert out["belowFloor"] is True
+    assert out["label"] == "豪1-"
+    # 梯子只在玉之间内，不出现杰段
+    assert all(x["label"][0] in "豪圣魂" for x in out["ladder"])
+    assert out["ladder"][0]["label"] == "圣1"
+
+
+def test_jie_player_climbs_from_his_own_level():
+    """杰2 的强数据从杰2 起步，一路跨到魂天；梯子第一项就是杰2。"""
+    games = _games([12, 10, 10, 8], [42308, 31820, 21450, 1575], room="Gold", dan="Ex2", dan_score=791)
+
+    out = rankpts.search_stable_level(games, "Gold", min_games=20)
+
+    assert out["ladder"][0]["label"] == "杰2"
+    assert out["saturated"] is True
+    assert out["label"] == "魂+"
+    assert out["gamesToKonten"] and out["gamesToKonten"] > 0
