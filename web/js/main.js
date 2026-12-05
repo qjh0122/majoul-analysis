@@ -5,15 +5,20 @@
  */
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
-import { renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderTrend } from "./charts.js";
-import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable, renderThree } from "./views.js";
+import { renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderThreeRankChart, renderTrend } from "./charts.js";
+import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable, renderThree, renderThreeRank } from "./views.js";
 
 export function renderAll() {
   const rows = applyFilters();
   // 三麻没有逐局记录（牌谱屋的 records 接口要验证码），所有按局统计的卡片都不成立，
   // 只渲染聚合总览，其余视图在导航里就不出现
   if (state.variant === "3p") {
-    renderThree(state.dataset, state.filters.room);
+    // 三麻能算的两块：总览（聚合 KPI + 牌效率 + 顺位分布）与段位（安定段位 + 刻度）。
+    // 其余四个视图需要逐局记录，导航里不出现。
+    const room = state.filters.room;
+    renderThree(state.dataset, room);
+    renderThreeRank(state.dataset, room);
+    renderThreeRankChart(state.dataset, room);
     return;
   }
   const s = computeStats(rows);
@@ -61,22 +66,27 @@ export function renderAll() {
   }
 }
 
+// 三麻的视图 id 与四麻不同名：overview → view-three、rank → view-three-rank。
+// 其余四个视图没有对应容器，applyNavForVariant 会把按钮藏掉。
+const THREE_VIEWS = { overview: "three", rank: "three-rank" };
+
 export function switchView(view) {
   state.view = view;
-  // 三麻只有总览：导航上只剩一个按钮，实际容器是 view-three
-  const target = state.variant === "3p" ? "three" : view;
+  const target = state.variant === "3p" ? THREE_VIEWS[view] || "three" : view;
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b.dataset.view === view));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === `view-${target}`));
 }
 
 // 三麻没有逐局记录，趋势 / 对局 / 复盘 / 诊断都无从计算。导航直接裁掉，
-// 而不是留一个点进去只看到空态的入口。
+// 而不是留一个点进去只看到空态的入口；能算的两块（总览、段位）照常保留。
 function applyNavForVariant() {
-  const onlyOverview = state.variant === "3p";
+  const three = state.variant === "3p";
+  const allowed = ["overview", "rank"];
   document.querySelectorAll(".nav-item").forEach((b) => {
-    b.hidden = onlyOverview && b.dataset.view !== "overview";
+    b.hidden = three && !allowed.includes(b.dataset.view);
   });
-  if (onlyOverview) switchView("overview");
+  const keep = three && !allowed.includes(state.view) ? "overview" : state.view;
+  switchView(keep);
 }
 
 export function refreshCharts() {
@@ -350,6 +360,13 @@ export function initFilters() {
     renderStats(applyFilters());
   });
 
+  on("threeTabs", "click", (e) => {
+    const btn = e.target.closest(".sub-tab");
+    if (!btn) return;
+    state.threeTab = btn.dataset.tab;
+    renderThree(state.dataset, state.filters.room);
+  });
+
   on("decisionGame", "change", (e) => {
     state.decisionUuid = e.target.value;
     renderDecisions(applyFilters());
@@ -527,7 +544,7 @@ export async function loadDataset(file, list = []) {
 // 新脚本要绑的节点旧骨架里没有，表现就是整页一句「数据集加载失败」。
 // 缺关键节点时带 ?v= 时间戳重载一次（绕过 HTML 缓存），并用 sessionStorage 防循环。
 const SKEW_KEY = "majoul.skewReload";
-const REQUIRED_NODES = ["statTabs", "statPanels", "gamesTable", "mobileNav"];
+const REQUIRED_NODES = ["statTabs", "statPanels", "threeTabs", "gamesTable", "mobileNav"];
 
 function pageIsStale() {
   return REQUIRED_NODES.some((id) => !document.getElementById(id));

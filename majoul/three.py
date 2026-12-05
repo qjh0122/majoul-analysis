@@ -8,7 +8,9 @@
 * ``player_extended_stats``：和了率、放铳率等，牌谱屋从牌谱算出的聚合值
 
 因此三麻没有逐局数据：没有 pt 走势、没有对局列表、没有 Mortal 评分
-（mjai 只收四麻半庄）。页面对三麻只保留「总览」，其余视图不出现。
+（mjai 只收四麻半庄）。但 ``player_stats`` 带 ``rank_rates`` 与
+``rank_avg_score``，所以「总览」与「段位」两块都能算——安定段位走的是和四麻
+同一条逐级搜索，只换一套常量。其余四个视图需要逐局记录，页面上不出现。
 
 一个玩家可能同时有三金南与三玉南的记录（段位分各自独立），所以一份数据集里
 按房间存多份聚合，页面上用房间 chips 切换，和四麻的「房间单选」保持一致。
@@ -36,7 +38,7 @@ from pathlib import Path
 import requests
 
 from .config import WEB_DIR
-from .rankpts import LEVEL_NAMES, MAX_POINTS
+from .rankpts import LEVEL_NAMES, MAX_POINTS, VARIANTS, search_stable_agg
 
 API = "https://5-data.amae-koromo.com/api/v2/pl3"
 MODE_ROOM = {"22": "Gold", "24": "Jade", "26": "Throne"}
@@ -49,6 +51,8 @@ MODE_DELTA_3 = {"Gold": [105, 0, 0], "Jade": [160, 0, 0], "Throne": [240, 0, 0]}
 BASE_POINT_3 = 35000
 PENALTY_3 = [0, 0, 0, 20, 40, 60, 80, 100, 120, 165, 190, 215, 240, 265, 290, 320]
 KONTEN_DELTA_3 = {"Throne": [50, 0, -50]}
+# 安定段位的最小样本：与前端 SMALL_SAMPLE 一致，低于这个数只报「样本不足」
+STABLE_MIN_GAMES = 20
 
 
 def _range() -> tuple[int, int]:
@@ -94,23 +98,63 @@ def level_of(level_id: int) -> dict:
     }
 
 
+def _parts_from_label(label: str) -> tuple[int, int] | None:
+    """「杰3」→ (3, 3)。段位名是中文，不能走 dan_parts 的 Cl/Ex 前缀表。"""
+    if not label or len(label) < 2:
+        return None
+    major = LEVEL_NAMES.find(label[0]) + 1
+    try:
+        minor = int(label[1:])
+    except ValueError:
+        return None
+    return (major, minor) if major and 1 <= minor <= 3 else None
+
+
 def _room_payload(mode: str, stats: dict, ext: dict) -> dict:
     level = level_of(int((stats.get("level") or {}).get("id") or 0))
     level["score"] = (stats.get("level") or {}).get("score") or 0
     top = level_of(int((stats.get("max_level") or {}).get("id") or 0))
     top["score"] = (stats.get("max_level") or {}).get("score") or 0
     room = MODE_ROOM[mode]
+    rates = stats.get("rank_rates") or []
+    avgs = stats.get("rank_avg_score") or []
+    count = int(stats.get("count") or 0)
+
+    # 三麻同样有 rank_rates 与 rank_avg_score，所以安定段位能算——走的是和四麻
+    # 同一条逐级搜索，只换一套常量（基准 35000、三档顺位、罚分更重）。
+    parts = _parts_from_label(level["label"])
+    if count < STABLE_MIN_GAMES or not parts or len(rates) < 3 or len(avgs) < 3:
+        stable = {
+            "insufficient": True,
+            "reason": "few" if count < STABLE_MIN_GAMES else "room",
+            "games": count,
+            "room": room,
+            "variant": "3p",
+        }
+    else:
+        stable = search_stable_agg(
+            rates,
+            avgs,
+            start_major=parts[0],
+            start_minor=parts[1],
+            score=level["score"],
+            room=room,
+            variant="3p",
+            games=count,
+        )
+
     return {
         "mode": int(mode),
         "room": room,
         "roomLabel": ROOM_CN[room],
-        "count": int(stats.get("count") or 0),
+        "count": count,
         "avgRank": stats.get("avg_rank"),
-        "rankRates": stats.get("rank_rates") or [],
-        "rankAvgScore": stats.get("rank_avg_score") or [],
+        "rankRates": rates,
+        "rankAvgScore": avgs,
         "negativeRate": stats.get("negative_rate"),
         "level": level,
         "maxLevel": top,
+        "stable": stable,
         "extended": {
             k: v
             for k, v in ext.items()
@@ -159,7 +203,7 @@ def build(
                 "variant": "3p",
             }
         },
-        "capabilities": ["overview", "rooms"],
+        "capabilities": ["overview", "rank", "rooms"],
         "importedAt": datetime.now().isoformat(timespec="seconds"),
     }
 

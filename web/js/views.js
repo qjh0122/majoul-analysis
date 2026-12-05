@@ -938,100 +938,330 @@ export function renderCurrentSegment(rows) {
 
 /* ------------------------------ 三麻 ------------------------------ */
 
-// 三麻没有逐局记录，所有数字都来自牌谱屋的两个聚合接口。
-// 因此这里只摆聚合值，不画任何按局展开的图。
+// 三麻没有逐局记录（牌谱屋的 records 接口要验证码），所有数字都来自两个聚合
+// 接口。所以这里只摆聚合值：KPI、牌效率、顺位分布、安定段位、段位刻度。
+// 卡片顺序与四麻一致；缺数据的卡（滚动均位、最近对局、段位分走势、基准对照）
+// 直接不出现，而不是留一张写着「不可用」的空卡。
+
+export function threeRoomOf(data, room) {
+  return data?.rooms?.[room] || data?.rooms?.[data?.defaultRoom] || null;
+}
+
+const threePct = (v) => (v == null ? "-" : `${(v * 100).toFixed(1)}%`);
+const threeNum = (v, d = 1) => (v == null ? "-" : Number(v).toFixed(d));
+const threeInt = (v) => (v == null ? "-" : Math.round(v).toLocaleString("en-US"));
+
+// 牌谱屋的扩展统计有 50 多项，按四麻的四个页签归位：基础 / 立直 / 和铳 / 副露。
+// 不是照抄四麻的指标——三麻没有 Mortal，这里全是牌谱屋从牌谱算的聚合值。
+function threeGroups(t) {
+  const e = t.extended || {};
+  return {
+    base: {
+      label: "基础",
+      note: `分母为 ${t.count} 局（牌谱屋聚合值）`,
+      sections: [
+        {
+          title: "频率",
+          columns: 6,
+          items: [
+            ["和了率", threePct(e["和牌率"]), "", "", "和了局 ÷ 对局数。"],
+            ["放铳率", threePct(e["放铳率"]), "", "", "放铳局 ÷ 对局数。三家时放铳代价比四麻更重。"],
+            ["自摸率", threePct(e["自摸率"]), "", "", "自摸局 ÷ 和了局。"],
+            ["立直率", threePct(e["立直率"]), "", "", "立直局 ÷ 对局数。"],
+            ["副露率", threePct(e["副露率"]), "", "", "有鸣牌的局 ÷ 对局数。"],
+            ["流局率", threePct(e["流局率"]), "", "", "流局局数 ÷ 对局数。"],
+          ],
+        },
+        {
+          title: "点数",
+          columns: 4,
+          items: [
+            ["平均打点", threeInt(e["平均打点"]), "点", "", "和了时的平均点数。"],
+            ["平均铳点", threeInt(e["平均铳点"]), "点", "neg", "放铳时平均付出的点数。"],
+            ["和了巡数", threeNum(e["和了巡数"]), "巡", "", "和了时的平均巡目，越小越快。"],
+            ["被飞率", threePct(t.negativeRate), "", "neg", "点数归零被飞的局数占比。"],
+          ],
+        },
+      ],
+    },
+    riichi: {
+      label: "立直",
+      note: "分母为立直成立的小局",
+      sections: [
+        {
+          columns: 4,
+          items: [
+            ["立直后和牌", threePct(e["立直后和牌率"]), "", "", "立直后最终和牌的比例。"],
+            ["立直后放铳", threePct(e["立直后放铳率"]), "", "neg", "立直后放铳的比例。"],
+            ["立直好型", threePct(e["立直好型"]), "", "", "立直时听牌为好型的比例。"],
+            ["立直多面", threePct(e["立直多面"]), "", "", "立直时多面听的比例。"],
+          ],
+        },
+        {
+          columns: 4,
+          items: [
+            ["先制率", threePct(e["先制率"]), "", "", "本人先立直的比例。"],
+            ["追立率", threePct(e["追立率"]), "", "", "追立（他人已立直后立直）的比例。"],
+            ["被追率", threePct(e["被追率"]), "", "", "本人立直后被追立的比例。"],
+            ["振听立直", threePct(e["振听立直率"]), "", "neg", "振听状态下立直的比例。"],
+          ],
+        },
+        {
+          columns: 4,
+          items: [
+            ["立直巡目", threeNum(e["立直巡目"]), "巡", "", "立直时的平均巡目。"],
+            ["立直收支", threeInt(e["立直收支"]), "点", "", "立直局的平均点数收支。"],
+            ["一发率", threePct(e["一发率"]), "", "", "和了中带一发的比例。"],
+            ["W立直", threeInt(e["W立直"]), "次", "", "两巡内立直的次数。"],
+          ],
+        },
+      ],
+    },
+    deal: {
+      label: "和铳",
+      note: "分母为和了 / 放铳次数",
+      sections: [
+        {
+          columns: 4,
+          items: [
+            ["和了巡数", threeNum(e["和了巡数"]), "巡", "", "和了时的平均巡目。"],
+            ["平均打点", threeInt(e["平均打点"]), "点", "", "和了时的平均点数。"],
+            ["平均铳点", threeInt(e["平均铳点"]), "点", "neg", "放铳时平均付出的点数。"],
+            ["被炸率", threePct(e["被炸率"]), "", "neg", "被炸（放铳给役满等大牌）的比例。"],
+          ],
+        },
+        {
+          columns: 3,
+          items: [
+            ["打点效率", threeInt(e["打点效率"]), "点/局", "", "和了收益按局摊平。"],
+            ["铳点损失", threeInt(e["铳点损失"]), "点/局", "neg", "放铳损失按局摊平。"],
+            ["净打点效率", threeInt(e["净打点效率"]), "点/局", "", "打点效率 − 铳点损失。"],
+          ],
+        },
+        {
+          columns: 4,
+          items: [
+            ["一发率", threePct(e["一发率"]), "", "", "和了中带一发的比例。"],
+            ["里宝率", threePct(e["里宝率"]), "", "", "和了中带里宝牌的比例。"],
+            ["役满", threeInt(e["役满"]), "次", "", "役满和了次数。"],
+            ["最大累计番数", threeInt(e["最大累计番数"]), "番", "", "单局最大累计番数。"],
+          ],
+        },
+      ],
+    },
+    furo: {
+      label: "副露",
+      note: "分母为副露后的小局",
+      sections: [
+        {
+          columns: 4,
+          items: [
+            ["副露后和牌", threePct(e["副露后和牌率"]), "", "", "副露后最终和牌的比例。"],
+            ["副露后放铳", threePct(e["副露后放铳率"]), "", "neg", "副露后放铳的比例。"],
+            ["副露后流局", threePct(e["副露后流局率"]), "", "", "副露后流局的比例。"],
+            ["默听率", threePct(e["默听率"]), "", "", "听牌但未立直的比例。"],
+          ],
+        },
+        {
+          columns: 4,
+          items: [
+            ["放铳时立直", threePct(e["放铳时立直率"]), "", "neg", "放铳的那一局本人处于立直状态的比例。"],
+            ["放铳时副露", threePct(e["放铳时副露率"]), "", "neg", "放铳的那一局本人已副露的比例。"],
+            ["放铳至立直", threeInt(e["放铳至立直"]), "次", "neg", "放铳给立直家（点炮）的次数。"],
+            ["放铳至副露", threeInt(e["放铳至副露"]), "次", "neg", "放铳给副露家的次数。"],
+          ],
+        },
+      ],
+    },
+  };
+}
+
 export function renderThree(data, room) {
+  const t = threeRoomOf(data, room);
   const host = document.getElementById("threeKpis");
-  if (!host || !data) return;
-  const t = data.rooms?.[room] || data.rooms?.[data.defaultRoom];
+  if (!host) return;
   if (!t) {
-    host.innerHTML = `<div class="empty">这份数据集没有可显示的房间</div>`;
+    host.innerHTML = `<div class="kpi"><div class="kpi-label">没有可显示的房间</div></div>`;
     return;
   }
 
-  const pct = (v) => (v == null ? "-" : `${(v * 100).toFixed(1)}%`);
   const rates = t.rankRates || [];
-  const level = t.level || {};
-  const max = level.max || 0;
-  const score = level.score || 0;
-  const ratio = max ? Math.min(100, Math.round((score / max) * 100)) : 0;
+  const e = t.extended || {};
+  const lv = t.level || {};
+  const top = t.maxLevel || {};
+  const n = t.count || 0;
+  const avg = t.avgRank;
+  const rankFoot =
+    avg == null
+      ? "无数据"
+      : n < SMALL_SAMPLE
+        ? `样本少（${n} 局），暂不比较`
+        : avg < 2
+          ? "优于随机基准 2.0"
+          : "落后于随机基准 2.0";
 
-  const scope = document.getElementById("threeScope");
-  if (scope) scope.textContent = `${t.count} 局 · ${t.roomLabel}`;
+  const cards = [
+    {
+      label: "对局数",
+      value: String(n),
+      unit: "局",
+      foot: `${t.roomLabel} · 牌谱屋收录`,
+    },
+    {
+      label: "平均顺位",
+      value: avg == null ? "-" : avg.toFixed(3),
+      tip: "所有对局位次的算术平均。三麻随机基准 2.0（四麻是 2.5）。",
+      foot: rankFoot,
+    },
+    {
+      label: "一位率",
+      value: threePct(rates[0]),
+      foot: `二位率 ${threePct(rates[1])}`,
+    },
+    {
+      label: "三位率",
+      value: threePct(rates[2]),
+      foot: "基准 33.3%，越低越好",
+    },
+    {
+      label: "最高段位",
+      value: top.label || "-",
+      tip: "牌谱屋记录的历史最高段位，与当前段位分开存。",
+      foot: `当前 ${lv.label || "-"} ${lv.score ?? 0}/${lv.max ?? 0}`,
+    },
+    {
+      label: "平均打点",
+      value: threeInt(e["平均打点"]),
+      unit: "点",
+      foot: `平均铳点 ${threeInt(e["平均铳点"])}`,
+    },
+  ];
 
-  host.innerHTML = `
-    <div class="kpi">
-      <div class="kpi-label">对局数</div>
-      <div class="kpi-value">${t.count}<small>局</small></div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">平均顺位</div>
-      <div class="kpi-value">${t.avgRank == null ? "-" : t.avgRank.toFixed(2)}<small>基准 2.0</small></div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">一位率</div>
-      <div class="kpi-value">${pct(rates[0])}</div>
-      <div class="kpi-foot">${Math.round((rates[0] || 0) * t.count)} 局</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">三位率</div>
-      <div class="kpi-value">${pct(rates[2])}</div>
-      <div class="kpi-foot">${Math.round((rates[2] || 0) * t.count)} 局</div>
-    </div>
-  `;
+  host.innerHTML = cards
+    .map(
+      (c) => `
+      <div class="kpi">
+        <div class="kpi-label">${c.tip ? tip(c.label, c.tip) : c.label}</div>
+        <div class="kpi-value ${c.cls || ""}">${c.value}${c.unit ? `<small>${c.unit}</small>` : ""}</div>
+        <div class="kpi-foot">${c.foot}</div>
+      </div>`
+    )
+    .join("");
+
+  // 牌效率：与四麻同样的四页签骨架
+  const groups = threeGroups(t);
+  const key = groups[state.threeTab] ? state.threeTab : "base";
+  const g = groups[key];
+  const tabs = document.getElementById("threeTabs");
+  const panels = document.getElementById("threePanels");
+  const hint = document.getElementById("threeEffHint");
+  if (hint) hint.textContent = `${n} 局 · ${t.roomLabel}`;
+  if (tabs) {
+    tabs.innerHTML = Object.entries(groups)
+      .map(
+        ([k, v]) =>
+          `<button class="sub-tab ${k === key ? "is-active" : ""}" data-tab="${k}">${v.label}</button>`
+      )
+      .join("");
+  }
+  if (panels) {
+    const gridClass = (cols) => (cols === 6 ? "eff-grid" : `eff-grid eff-grid--${cols}`);
+    panels.innerHTML =
+      (g.note ? `<div class="detail-note">${g.note}</div>` : "") +
+      g.sections
+        .map(
+          (sec) =>
+            (sec.title ? `<div class="eff-group-label">${sec.title}</div>` : "") +
+            `<div class="${gridClass(sec.columns)}">${sec.items.map(effItem).join("")}</div>`
+        )
+        .join("");
+  }
 
   const note = document.getElementById("threeNote");
   if (note) {
-    note.textContent = "三麻段位与四麻互相独立 · 无逐局记录，趋势 / 对局 / 复盘 / 诊断不提供";
-  }
-
-  const ranks = document.getElementById("threeRanks");
-  if (ranks) {
-    ranks.innerHTML = ["一位", "二位", "三位"]
-      .map((label, i) => {
-        const r = rates[i] || 0;
-        return `<div class="three-rank-row">
-          <span>${label}</span>
-          <div class="three-rank-bar"><i style="width:${(r * 100).toFixed(1)}%"></i></div>
-          <b>${(r * 100).toFixed(1)}%</b>
-        </div>`;
-      })
-      .join("");
-  }
-
-  const lv = document.getElementById("threeLevel");
-  if (lv) {
-    lv.innerHTML = `
-      <div class="lv-head">
-        <span class="lv-dan">${level.label || "-"}</span>
-        <span class="lv-score">${score} / ${max}</span>
-      </div>
-      <div class="lv-bar"><i style="width:${ratio}%"></i></div>
-      <div class="lv-foot">
-        <span>距升段 ${Math.max(0, max - score)} 分</span>
-        <span>最高 ${t.maxLevel?.label || "-"} ${t.maxLevel?.score ?? 0}</span>
-      </div>
-    `;
-  }
-
-  const stats = document.getElementById("threeStats");
-  if (stats) {
-    const ext = t.extended || {};
-    const items = [
-      ["和了率", pct(ext["和牌率"])],
-      ["放铳率", pct(ext["放铳率"])],
-      ["自摸率", pct(ext["自摸率"])],
-      ["默听率", pct(ext["默听率"])],
-      ["副露率", pct(ext["副露率"])],
-      ["立直率", pct(ext["立直率"])],
-      ["流局率", pct(ext["流局率"])],
-      ["流听率", pct(ext["流听率"])],
-      ["平均和了巡", ext["和了巡数"] == null ? "-" : ext["和了巡数"].toFixed(1)],
-      ["平均打点", ext["平均打点"] == null ? "-" : Math.round(ext["平均打点"]).toLocaleString()],
-      ["平均铳点", ext["平均铳点"] == null ? "-" : Math.round(ext["平均铳点"]).toLocaleString()],
-      ["被飞率", pct(t.negativeRate)],
-    ];
-    stats.innerHTML = items.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
+    note.textContent = `${n} 局 · ${t.roomLabel} · 平均顺位 ${avg == null ? "-" : avg.toFixed(2)}（基准 2.0）`;
   }
 }
 
+export function renderThreeRank(data, room) {
+  const t = threeRoomOf(data, room);
+  const host = document.getElementById("threeStableCard");
+  if (!host || !t) return;
+  const lv = t.level || {};
+  const stable = t.stable || null;
+  const roomLabel = t.roomLabel || "";
+
+  if (!stable || stable.insufficient) {
+    const have = stable?.games ?? t.count ?? 0;
+    const few = have < SMALL_SAMPLE;
+    host.innerHTML = `<div class="empty">${
+      few ? `当前房间只有 ${have} 局，不足 ${SMALL_SAMPLE} 局` : "这个房间没有足够的顺位数据"
+    }</div>`;
+    const note = document.getElementById("threeStableNote");
+    if (note) {
+      note.textContent = few
+        ? `安定段位需要至少 ${SMALL_SAMPLE} 局同房间对局；样本太少时结果会随几局剧烈跳动。`
+        : "牌谱屋没有给出这个房间的顺位分布。";
+    }
+    return;
+  }
+
+  const rates = stable.rates || [];
+  host.innerHTML = `
+    <div class="stable-main">
+      <div class="stable-value">${stable.label}</div>
+      <div class="stable-sub">在${roomLabel}一直打，长期稳定到的段位</div>
+    </div>
+    <div class="stable-grid">
+      <div><span>样本</span><b>${stable.games} 局</b></div>
+      <div><span>起点段位</span><b>${stable.start || lv.label || "-"}</b></div>
+      <div><span>三位率</span><b>${stable.lastRate ?? "-"}%</b></div>
+      <div><span>当前段位</span><b>${lv.label || "-"}</b></div>
+    </div>
+    <div class="stable-comp">各段期望 Pt：${(stable.ladder || [])
+      .map((x) => `${x.label} ${x.expected >= 0 ? "+" : ""}${x.expected}`)
+      .join(" · ")}</div>
+  `;
+  const note = document.getElementById("threeStableNote");
+  if (note) {
+    note.textContent =
+      `${stable.games} 局 ${roomLabel} · 逐级搜索（杰金 / 豪玉 / 圣玉 / 魂王座），顺位率沿用本房间` +
+      (stable.gamesToKonten ? ` · 到魂天约 ${stable.gamesToKonten} 局` : "");
+  }
+
+  // 段位刻度：三麻没有逐局，只有牌谱屋给的一个当前分
+  const scale = document.getElementById("threeSegScale");
+  const segNote = document.getElementById("threeSegNote");
+  const max = lv.max || 0;
+  const score = lv.score || 0;
+  if (scale) {
+    const start = Math.round(max / 2);
+    const pct = max ? Math.max(0, Math.min(100, (score / max) * 100)) : 0;
+    const startPct = max ? (start / max) * 100 : 0;
+    scale.innerHTML = `
+      <div class="seg-head">
+        <div class="seg-dan">${lv.label || "-"}</div>
+        <div class="seg-room">${roomLabel} · ${t.count} 局</div>
+      </div>
+      <div class="seg-current">${score} <small>段内分</small></div>
+      <div class="seg-track">
+        <div class="seg-fill" style="width:${pct}%"></div>
+        <div class="seg-tick seg-tick-start" style="left:${startPct}%" title="本段起点"></div>
+        <div class="seg-now" style="left:${pct}%" title="当前 ${score}"></div>
+      </div>
+      <div class="seg-labels">
+        <span>0 <em>掉段线</em></span>
+        <span style="left:${startPct}%">${start} <em>本段起点</em></span>
+        <span style="right:0">${max} <em>升段线</em></span>
+      </div>
+      <div class="seg-dists">
+        <div><span>距升段</span><b>${max > score ? "还差 " + (max - score) : "已达升段线"}</b></div>
+        <div><span>距本段起点</span><b class="${score < start ? "neg" : "pos"}">${
+          score < start ? "低 " + (start - score) : "高 " + (score - start)
+        }</b></div>
+        <div><span>距掉段</span><b class="${score < start ? "neg" : ""}">${score}</b></div>
+      </div>
+    `;
+  }
+  if (segNote) segNote.textContent = `${roomLabel} · 当前 ${lv.label || "-"} ${score}/${max}`;
+}

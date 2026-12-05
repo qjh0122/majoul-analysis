@@ -57,6 +57,36 @@ KONTEN_MAJOR = 6
 KONTEN_MAX_POINTS = 2000
 STABLE_MIN_GAMES = 100
 
+# ---- 三麻（三人麻将）----
+# 牌谱屋 metadata.ts / level.ts 里三麻是独立的一套表：基准点 35000、
+# 顺位差只有三档、房间加算只加一位、罚分比四麻更重。段位体系也与四麻互不相通，
+# 所以只能整体切换，不能把三麻的顺位率套进四麻的表里。
+BASE_POINT_3 = 35000
+RANK_DELTA_3 = [15, 0, -15]
+MODE_DELTA_3 = {"Gold": [105, 0, 0], "Jade": [160, 0, 0], "Throne": [240, 0, 0]}
+PENALTY_3 = [0, 0, 0, 20, 40, 60, 80, 100, 120, 165, 190, 215, 240, 265, 290, 320]
+KONTEN_DELTA_3 = {"Throne": [50, 0, -50]}
+
+# 一套表的入口。seats 决定循环几档顺位，也决定罚分扣在最后一位上。
+VARIANTS = {
+    "4p": {
+        "seats": 4,
+        "base": BASE_POINT,
+        "rank": RANK_DELTA,
+        "mode": MODE_DELTA,
+        "penalty": PENALTY,
+        "konten": KONTEN_DELTA,
+    },
+    "3p": {
+        "seats": 3,
+        "base": BASE_POINT_3,
+        "rank": RANK_DELTA_3,
+        "mode": MODE_DELTA_3,
+        "penalty": PENALTY_3,
+        "konten": KONTEN_DELTA_3,
+    },
+}
+
 
 def constants() -> dict:
     """公式常量，供前端在两处共用。
@@ -197,6 +227,40 @@ def level_room(major: int, minor: int, fallback: str | None = None) -> str:
     return LEVEL_ROOM.get(major, fallback or "Jade")
 
 
+def expected_point_agg(
+    rates: list[float],
+    avgs: list[float],
+    major: int,
+    minor: int,
+    room: str,
+    variant: str = "4p",
+) -> float | None:
+    """按某一级自己的规则算期望 pt，四麻 / 三麻共用一套代码。
+
+    ``avgs`` 是各顺位的平均<b>终局点数</b>（绝对点数，不是差值）；罚分扣在最后
+    一位上——四麻是四位，三麻是三位。
+    """
+    cfg = VARIANTS.get(variant)
+    if not cfg:
+        return None
+    seats = cfg["seats"]
+    if len(rates) < seats or len(avgs) < seats:
+        return None
+    if major >= KONTEN_MAJOR:
+        deltas = cfg["konten"].get(room)
+        return None if not deltas else sum(rates[i] * deltas[i] for i in range(seats))
+    if room not in cfg["mode"]:
+        return None
+    penalty = cfg["penalty"][(major - 1) * 3 + minor - 1]
+    total = 0.0
+    for i in range(seats):
+        value = math.ceil((avgs[i] - cfg["base"]) / 1000 + cfg["rank"][i]) + cfg["mode"][room][i]
+        if i == seats - 1:
+            value -= penalty
+        total += rates[i] * value
+    return total
+
+
 def expected_point(
     rates: list[float], avgs: list[float], major: int, minor: int, room: str
 ) -> float | None:
@@ -205,23 +269,16 @@ def expected_point(
     罚分随段位变、房间加算随房间变、魂天换固定表——闭式解把这三件事都当成常数，
     所以一旦算出超过圣 3，它给的数字（例如「圣127」）没有意义。
     """
-    if major >= KONTEN_MAJOR:
-        deltas = KONTEN_DELTA.get(room)
-        return None if not deltas else sum(rates[i] * deltas[i] for i in range(4))
-    if room not in MODE_DELTA:
-        return None
-    penalty = penalty_point(major, minor)
-    total = 0.0
-    for i in range(4):
-        value = math.ceil((avgs[i] - BASE_POINT) / 1000 + RANK_DELTA[i]) + MODE_DELTA[room][i]
-        if i == 3:
-            value -= penalty
-        total += rates[i] * value
-    return total
+    return expected_point_agg(rates, avgs, major, minor, room, "4p")
 
 
-def games_to_konten(
-    rates: list[float], avgs: list[float], major: int, minor: int, score: float
+def games_to_konten_agg(
+    rates: list[float],
+    avgs: list[float],
+    major: int,
+    minor: int,
+    score: float,
+    variant: str = "4p",
 ) -> int | None:
     """从当前段位与段内分出发，按各级期望 pt 累加，走到魂天要多少局。
 
@@ -231,7 +288,9 @@ def games_to_konten(
     for _ in range(20):
         if major >= KONTEN_MAJOR:
             return total
-        expect = expected_point(rates, avgs, major, minor, level_room(major, minor))
+        expect = expected_point_agg(
+            rates, avgs, major, minor, level_room(major, minor), variant
+        )
         if not expect or expect <= 0:
             return None
         total += math.ceil(max(0.0, max_point(major, minor) - score) / expect)
@@ -242,40 +301,38 @@ def games_to_konten(
     return None
 
 
-def search_stable_level(
-    games: list[dict], room: str | None = None, *, min_games: int = STABLE_MIN_GAMES
-) -> dict | None:
-    """逐级搜索安定段位（牌谱屋 estimateStableLevel 的口径）。
+def games_to_konten(
+    rates: list[float], avgs: list[float], major: int, minor: int, score: float
+) -> int | None:
+    return games_to_konten_agg(rates, avgs, major, minor, score, "4p")
 
-    从杰1 到魂天逐级算期望 pt，每一级用自己的罚分与该段位主场的房间加算；
-    取「由正转负」的相邻两级插值。到魂天仍为正 → 触顶，另给到魂天的局数。
+
+def search_stable_agg(
+    rates: list[float],
+    avgs: list[float],
+    *,
+    start_major: int,
+    start_minor: int,
+    score: float | None = None,
+    room: str | None = None,
+    variant: str = "4p",
+    games: int = 0,
+) -> dict:
+    """逐级搜索安定段位。四麻与三麻共用，只换一套常量。
+
+    三麻没有逐局记录，但有 ``rank_rates`` 与 ``rank_avg_score``，聚合成
+    rates / avgs 之后走的完全是同一条路——这样两边的「安定段位」含义一致。
     """
-    rows = [g for g in games if g.get("rank") in (1, 2, 3, 4) and g.get("scoreDelta") is not None]
-    if room:
-        rows = [g for g in rows if g.get("room") == room]
-    n = len(rows)
-    if n < min_games:
-        return {"insufficient": True, "reason": "few", "games": n, "room": room}
-    counts = [sum(1 for g in rows if g["rank"] == r) for r in (1, 2, 3, 4)]
-    rates = [c / n for c in counts]
-    if not rates[3]:
-        return {"insufficient": True, "reason": "noFourth", "games": n, "room": room}
-    avgs = [
-        st.mean(BASE_POINT + g["scoreDelta"] for g in rows if g["rank"] == r) if counts[r - 1] else BASE_POINT
-        for r in (1, 2, 3, 4)
-    ]
-
-    latest = next(
-        (g for g in sorted(rows, key=lambda x: x.get("startTime") or "", reverse=True) if g.get("dan")),
-        None,
-    )
-    parts = dan_parts(latest["dan"]) if latest and latest.get("dan") else None
-    start_major, start_minor = parts if parts else (3, 1)
-    start_score = latest.get("danScore") if latest else None
+    cfg = VARIANTS.get(variant)
+    if not cfg:
+        return {"insufficient": True, "reason": "room", "games": games, "room": room}
+    seats = cfg["seats"]
+    if len(rates) < seats or len(avgs) < seats:
+        return {"insufficient": True, "reason": "room", "games": games, "room": room}
 
     def step_at(major: int, minor: int) -> dict | None:
         room_here = level_room(major, minor, room)
-        value = expected_point(rates, avgs, major, minor, room_here)
+        value = expected_point_agg(rates, avgs, major, minor, room_here, variant)
         if value is None:
             return None
         label = f"{LEVEL_NAMES[major - 1]}{minor}" if major < KONTEN_MAJOR else "魂天"
@@ -333,15 +390,18 @@ def search_stable_level(
     below_floor = bool(downward and not crossing)
 
     out: dict = {
+        "variant": variant,
         "room": room,
-        "games": n,
+        "games": games,
         "rates": [round(r, 4) for r in rates],
-        "fourthRate": round(rates[3] * 100, 2),
+        "lastRate": round(rates[-1] * 100, 2),
         "start": f"{LEVEL_NAMES[start_major - 1]}{start_minor}",
         "ladder": ladder,
         "saturated": saturated,
         "belowFloor": below_floor,
     }
+    if seats == 4:
+        out["fourthRate"] = round(rates[3] * 100, 2)
     if crossing and crossing.get("downward"):
         out["label"] = f"{crossing['from']}（{top['expected']:+.2f}）"
     elif crossing:
@@ -350,12 +410,57 @@ def search_stable_level(
     elif saturated:
         out["label"] = "魂+"
         out["drift"] = round(top["expected"], 2)
-        if start_score is not None:
-            out["gamesToKonten"] = games_to_konten(
-                rates, avgs, start_major, start_minor, float(start_score)
+        if score is not None:
+            out["gamesToKonten"] = games_to_konten_agg(
+                rates, avgs, start_major, start_minor, float(score), variant
             )
     else:
         out["label"] = f"{ladder[-1]['label']}-"
+    return out
+
+
+def search_stable_level(
+    games: list[dict], room: str | None = None, *, min_games: int = STABLE_MIN_GAMES
+) -> dict | None:
+    """逐级搜索安定段位（牌谱屋 estimateStableLevel 的口径）。
+
+    从当前段位到魂天逐级算期望 pt，每一级用自己的罚分与该段位主场的房间加算；
+    取「由正转负」的相邻两级插值。到魂天仍为正 → 触顶，另给到魂天的局数。
+    """
+    rows = [g for g in games if g.get("rank") in (1, 2, 3, 4) and g.get("scoreDelta") is not None]
+    if room:
+        rows = [g for g in rows if g.get("room") == room]
+    n = len(rows)
+    if n < min_games:
+        return {"insufficient": True, "reason": "few", "games": n, "room": room}
+    counts = [sum(1 for g in rows if g["rank"] == r) for r in (1, 2, 3, 4)]
+    rates = [c / n for c in counts]
+    if not rates[3]:
+        return {"insufficient": True, "reason": "noFourth", "games": n, "room": room}
+    avgs = [
+        st.mean(BASE_POINT + g["scoreDelta"] for g in rows if g["rank"] == r) if counts[r - 1] else BASE_POINT
+        for r in (1, 2, 3, 4)
+    ]
+
+    latest = next(
+        (g for g in sorted(rows, key=lambda x: x.get("startTime") or "", reverse=True) if g.get("dan")),
+        None,
+    )
+    parts = dan_parts(latest["dan"]) if latest and latest.get("dan") else None
+    start_major, start_minor = parts if parts else (3, 1)
+    start_score = latest.get("danScore") if latest else None
+
+    out = search_stable_agg(
+        rates,
+        avgs,
+        start_major=start_major,
+        start_minor=start_minor,
+        score=start_score,
+        room=room,
+        variant="4p",
+        games=n,
+    )
+    out["start"] = f"{LEVEL_NAMES[start_major - 1]}{start_minor}"
     return out
 
 
@@ -434,8 +539,6 @@ def build(games: list[dict]) -> dict | None:
     main_room = max(by_room, key=by_room.get) if by_room else None
 
     stable = stable_level(games, main_room)
-    # 逐级搜索版：跨房间、逐级罚分，能把「强到超出当前房间」算成魂+ 与到魂天的局数
-    stable_search = search_stable_level(games, main_room)
     # 逐级搜索版：跨房间、逐级罚分，能把「强到超出当前房间」算成魂+ 与到魂天的局数
     stable_search = search_stable_level(games, main_room)
 
