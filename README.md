@@ -31,9 +31,9 @@
 python -m venv .venv
 .venv/Scripts/pip install -e .        # Linux / macOS: .venv/bin/pip install -e .
 
-python -m majoul sample                                  # 240 局合成数据
-python -m majoul dataset --data-dir data/sample --player-name 示例玩家
-python -m majoul report                                  # → report.html
+python -m majoul sample                                       # 240 局合成数据
+python -m majoul dataset --data-dir data/sample                # → build/dataset-sample.json
+python -m majoul report --dataset build/dataset-sample.json    # → report.html
 ```
 
 打开 `report.html` 即可。合成数据由固定随机种子生成，形状与真实数据一致，只是 `uuid` 以 `sample-` 开头、没有报告链接。
