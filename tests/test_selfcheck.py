@@ -74,30 +74,50 @@ def test_variance_dimension_is_computed_when_both_sides_are_long_enough(monkeypa
 
 def test_gate_blocks_ai_verdict_when_variance_did_not_drop():
     """方差没缩小就别谈 AI：这是整套逻辑的门控项。"""
-    grade, _ = selfcheck._verdict(confidence=0.999, var_dim={"p_value": 0.9, "var_ratio": 1.0}, delta_mr=2.0)
+    grade, _ = selfcheck._verdict(combined_p=0.0001, var_dim={"p_value": 0.9, "var_ratio": 1.0}, delta_mr=2.0)
     assert "AI" not in grade
     assert grade.startswith("✓")
 
 
 def test_gate_flags_unclear_change_when_jump_is_large():
-    grade, _ = selfcheck._verdict(confidence=0.999, var_dim={"p_value": 0.9, "var_ratio": 1.0}, delta_mr=9.0)
+    grade, _ = selfcheck._verdict(combined_p=0.0001, var_dim={"p_value": 0.9, "var_ratio": 1.0}, delta_mr=9.0)
     assert "性质不明" in grade
 
 
 def test_insufficient_variance_dim_is_not_treated_as_dropped():
     # insufficient 的维度不能被当成「波动塌缩了」，否则样本不足反而更容易判 AI
     grade, _ = selfcheck._verdict(
-        confidence=0.999, var_dim={"insufficient": True, "p_value": 0.001, "var_ratio": 5.0}, delta_mr=2.0
+        combined_p=0.0001, var_dim={"insufficient": True, "p_value": 0.001, "var_ratio": 5.0}, delta_mr=2.0
     )
     assert "AI" not in grade
 
 
-def test_gate_pass_then_confidence_grades_the_verdict():
+def test_gate_pass_then_combined_p_grades_the_verdict():
+    """分级看合并 p，不看 1 − p：p = 0.15 是「不显著」，不是「85% 置信」。"""
     dropped = {"p_value": 0.001, "var_ratio": 2.0, "insufficient": False}
-    assert "极高" in selfcheck._verdict(0.97, dropped, 5.0)[0]
-    assert "高度" in selfcheck._verdict(0.85, dropped, 5.0)[0]
-    assert "轻微" in selfcheck._verdict(0.6, dropped, 5.0)[0]
-    assert selfcheck._verdict(0.2, dropped, 5.0)[0] == "无异常"
+    assert "极高" in selfcheck._verdict(0.0005, dropped, 5.0)[0]
+    assert "高度" in selfcheck._verdict(0.005, dropped, 5.0)[0]
+    assert "轻微" in selfcheck._verdict(0.03, dropped, 5.0)[0]
+    # 门控通过但整体不显著：不许说「疑似」
+    unsure = selfcheck._verdict(0.15, dropped, 5.0)[0]
+    assert "疑似" not in unsure and "置信" not in unsure
+    assert "不显著" in selfcheck._verdict(0.15, dropped, 5.0)[1]
+
+
+def test_fisher_returns_p_not_one_minus_p():
+    """单维度 p=0.016 配三个接近 1 的维度，合并后不该被读成高置信。"""
+    chi2, p = selfcheck._fisher([0.0163, 0.311, 0.529, 0.928])
+    assert 0.10 < p < 0.20
+    assert chi2 > 10
+
+
+def test_bh_corrects_single_signal_among_four():
+    """4 个维度里只有一个 p=0.016，BH 校正后它不再显著——0/4 成立。"""
+    q = selfcheck._bh([0.0163, 0.311, 0.529, 0.928])
+    assert all(v > 0.05 for v in q)
+    # 真的有两个强信号时，校正后仍然显著
+    q2 = selfcheck._bh([0.001, 0.004, 0.4, 0.9])
+    assert sum(1 for v in q2 if v < 0.05) == 2
 
 
 def test_fulltime_requires_all_three_thresholds():

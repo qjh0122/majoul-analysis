@@ -193,18 +193,53 @@ def _fulltime(mr: np.ndarray, rating: np.ndarray) -> dict:
 
 
 def _fisher(p_values: list[float]) -> tuple[float, float]:
-    """Fisher 合并。返回 (χ², 置信度)，置信度上限 99.9%。"""
+    """Fisher 合并。返回 (χ², 合并后的 p)。
+
+    这里返回 p 而不是「1 − p」：把 1 − p 当置信度会骗人。四个维度里只有一个
+    显著、其余三个接近 1 时，合并 p 可能是 0.15（不显著），但 1 − p = 0.85
+    看起来像「85% 置信」，分级阈值一套上去就判成「高度疑似」。
+    """
     tiny = np.finfo(float).tiny
     valid = [max(p, tiny) for p in p_values if p < 1.0]
     if not valid:
-        return 0.0, 0.0
+        return 0.0, 1.0
     chi2 = -2.0 * sum(np.log(p) for p in valid)
     combined = float(stats.chi2.sf(chi2, 2 * len(valid)))
-    return float(chi2), min(1.0 - combined, 0.999)
+    return float(chi2), combined
 
 
-def _verdict(confidence: float, var_dim: dict | None, delta_mr: float) -> tuple[str, str]:
-    """门控在前：方差没有显著塌缩就不谈 AI。"""
+def _bh(p_values: list[float]) -> list[float]:
+    """Benjamini-Hochberg 校正，返回与输入同序的 q 值。
+
+    Fisher 回答「整体有没有异常」，BH 回答「哪几个维度单独成立」。两者不叠加：
+    对同一批数据惩罚两次，只会让结论更难下。
+    """
+    m = len(p_values)
+    if not m:
+        return []
+    order = sorted(range(m), key=lambda i: p_values[i])
+    q = [1.0] * m
+    running = 1.0
+    for rank in range(m, 0, -1):
+        i = order[rank - 1]
+        running = min(running, p_values[i] * m / rank)
+        q[i] = min(running, 1.0)
+    return q
+
+
+def _verdict(
+    combined_p: float,
+    var_dim: dict | None,
+    delta_mr: float,
+    significant: int = 0,
+    total: int = 4,
+) -> tuple[str, str]:
+    """门控在前：方差没有显著塌缩就不谈 AI。
+
+    分级用合并 p 的标准阈值（0.05 / 0.01 / 0.001），不再用 1 − p：
+    前者是「这批数据能否支持异常」的判据，后者只是它的补数，被当成置信度
+    会把 p = 0.15 读成「85% 置信」。
+    """
     dropped = (
         var_dim is not None
         and not var_dim.get("insufficient")
@@ -217,14 +252,14 @@ def _verdict(confidence: float, var_dim: dict | None, delta_mr: float) -> tuple[
             return "△ 存在突变，性质不明", f"一致率 +{delta_mr:.1f}pp 但波动没有变小，建议人工复核"
         return "✓ 自然进步", "成绩提升但波动没有变小，符合自然进步特征"
 
-    pct = confidence * 100
-    if pct < 50:
-        return "无异常", "各维度统计均未显示显著异常"
-    if pct < 80:
-        return "轻微异常", "部分维度出现统计偏差，建议关注"
-    if pct < 95:
-        return "高度疑似", "多维度统计显著，高度疑似 AI 辅助"
-    return "极高置信", "所有维度高度显著，极高概率存在 AI 辅助"
+    share = f"{significant}/{total} 维度显著"
+    if combined_p >= 0.05:
+        return "△ 存在异常信号", f"方差下降通过门控，但整体检验不显著（p={combined_p:.2f}，校正后 {share}）"
+    if combined_p >= 0.01:
+        return "轻微异常", f"整体检验显著但幅度有限（p={combined_p:.3f}，{share}），建议关注"
+    if combined_p >= 0.001:
+        return "高度疑似", f"整体检验高度显著（p={combined_p:.4f}，{share}），疑似 AI 辅助"
+    return "极高置信", f"整体检验极显著（p={combined_p:.4f}，{share}），极高概率存在 AI 辅助"
 
 
 def analyze(games: list[dict], *, min_window: int = DEFAULT_MIN_WINDOW) -> dict:
@@ -240,6 +275,8 @@ def analyze(games: list[dict], *, min_window: int = DEFAULT_MIN_WINDOW) -> dict:
 
     dims: dict[str, dict] = {}
     confidence = 0.0
+    combined_p = 1.0
+    significant = 0
     chi2 = 0.0
     changepoint = {"idx": -1, "delta": 0.0, "p": 1.0, "cohenD": 0.0, "time": None}
 
@@ -275,9 +312,11 @@ def analyze(games: list[dict], *, min_window: int = DEFAULT_MIN_WINDOW) -> dict:
             ),
             "dim4": _high_rate_rise(rat_before, rat_after),
         }
-        chi2, confidence = _fisher(
-            [d["p_value"] for d in dims.values() if not d.get("insufficient")]
-        )
+        usable_dims = [d for d in dims.values() if not d.get("insufficient")]
+        chi2, combined_p = _fisher([d["p_value"] for d in usable_dims])
+        # 1 − p 只作兼容字段保留，判定不再用它
+        confidence = 1.0 - combined_p
+        significant = sum(1 for q in _bh([d["p_value"] for d in usable_dims]) if q < 0.05)
 
     if fulltime["is_fulltime"]:
         grade = "⚠ 疑似全程 AI 辅助"
@@ -287,9 +326,11 @@ def analyze(games: list[dict], *, min_window: int = DEFAULT_MIN_WINDOW) -> dict:
         )
     else:
         grade, description = _verdict(
-            confidence,
+            combined_p,
             dims.get("dim3"),
             changepoint["delta"] if cp["idx"] >= 0 else 0.0,
+            significant,
+            len([d for d in dims.values() if not d.get("insufficient")]) or 4,
         )
 
     return {
@@ -302,7 +343,9 @@ def analyze(games: list[dict], *, min_window: int = DEFAULT_MIN_WINDOW) -> dict:
         "changepoint": changepoint,
         "dims": dims,
         "chi2": chi2,
+        "p": combined_p,
         "confidence": confidence,
+        "significantDims": significant,
         "grade": grade,
         "description": description,
         "gate": {
@@ -345,7 +388,9 @@ def for_dataset(games: list[dict]) -> dict:
         "n": result["n"],
         "grade": result["grade"],
         "description": result["description"],
+        "p": num(result["p"], 4),
         "confidence": num(result["confidence"], 4),
+        "significantDims": result["significantDims"],
         "meanMr": num(result["meanMr"], 2),
         "fulltime": clean(result["fulltime"]),
         "changepoint": {
