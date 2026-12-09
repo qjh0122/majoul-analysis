@@ -61,12 +61,32 @@ def test_stable_level_reports_why_it_cannot_compute() -> None:
     for reason in ('reason: "room"', 'reason: "few"', 'reason: "noFourth"'):
         assert reason in CORE, f"searchStableLevel 缺少 {reason}"
     block = VIEWS[VIEWS.index("export function renderStableLevel") :]
-    head = block[: block.index("const ladderText")]
-    for key in ("empty", "room", "noFourth", "few"):
+    head = block[: block.index("host.innerHTML = stableCardHtml")]
+    for key in ("empty", "room", "noFourth"):
         assert key + ":" in head, f"安定段位空态缺少 {key} 分支"
+    # 局数不够不再是内联三元：房间由段位决定、该房间局数不足时要单独说清
+    assert "stableMissing(" in head
+    assert "逐级搜索至少要" in VIEWS
     # 金之间现在也能算（逐级搜索），所以不再写「不计算安定段位」；
     # 只在牌谱屋的表里找不到对应房间时才报错
     assert "没有可用的段位表" in head
+
+
+def test_stable_cards_share_one_markup_between_variants() -> None:
+    """四麻与三麻的安定段位卡必须是同一份 DOM。
+
+    曾经两边各写一份，字段名（四位率/三位率）、顺序、副标题都不一致，
+    两张页面并排就能看出差别。现在统一走 stableCardHtml / stableMissing。
+    """
+    assert "function stableCardHtml(" in VIEWS
+    assert "function stableMissing(" in VIEWS
+    # 两个渲染入口都必须调用它，而不是自己拼 stable-grid
+    for fn in ("export function renderStableLevel", "export function renderThreeRank"):
+        block = VIEWS[VIEWS.index(fn) :]
+        block = block[: block.index("\nexport function", 10) if "\nexport function" in block[10:] else len(block)]
+        assert "stableCardHtml(stable" in block, f"{fn} 没有走共用的安定段位卡"
+    # 三麻不再单独拼一份卡片
+    assert 'class="stable-grid"' not in VIEWS[VIEWS.index("export function renderThreeRank") :]
 
 
 def test_baseline_deltas_are_not_coloured_on_small_samples() -> None:

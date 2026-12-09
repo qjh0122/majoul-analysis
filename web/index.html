@@ -335,6 +335,14 @@
     </section>
 
     <section class="view" id="view-three-rank">
+      <div class="card">
+        <div class="card-head">
+          <h2>段位分走势</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位分走势的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻没有 Mortal 评分，但有逐局清单。每局 pt 由终局点数（基准 35000）与顺位按公开公式反推，按<b>连续相同的段位</b>切段后从起始分累加。末端与牌谱屋聚合值对齐，残差按段内局数匀摊（每局几分），所以最后一局的分与「当前段位刻度」一致。金南与玉南共用同一条段位阶梯。</span></span> <span id="threeRankHint"></span></span>
+        </div>
+        <div class="chart chart-tall" id="threeRankPoints"></div>
+        <p class="note" id="threeRankNote"></p>
+      </div>
       <div class="grid-2">
         <div class="card">
           <div class="card-head">
@@ -347,19 +355,11 @@
         <div class="card">
           <div class="card-head">
             <h2>当前段位刻度</h2>
-            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻段位与四麻<b>互相独立</b>，各自一套段位分。起始分是满点的一半，跌破 0 掉回上一小段。刻度与下方走势<b>同源</b>：都按当前筛选的逐局清单推算。牌谱屋按房间分开统计的分值只作参考，不当当前分。</span></span></span>
+            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻段位与四麻<b>互相独立</b>，各自一套段位分。起始分是满点的一半，跌破 0 掉回上一小段。标尺自左至右是掉段线（0）→ 本段起点 → 当前分 → 升段线（满点）。刻度与上方走势<b>同源</b>：都按当前筛选的逐局清单推算。</span></span> <span id="threeSegHint"></span></span>
           </div>
           <div class="seg-scale" id="threeSegScale"></div>
           <p class="note" id="threeSegNote"></p>
         </div>
-      </div>
-      <div class="card">
-        <div class="card-head">
-          <h2>段位分走势</h2>
-          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位分走势的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻没有 Mortal 评分，但有逐局清单。每局 pt 由终局点数（基准 35000）与顺位按公开公式反推，按<b>连续相同的段位</b>切段后从起始分累加。末端与牌谱屋聚合值对齐，残差按段内局数匀摊（每局几分），所以最后一局的分与「当前段位刻度」一致。金南与玉南共用同一条段位阶梯。</span></span> <span id="threeRankHint"></span></span>
-        </div>
-        <div class="chart chart-tall" id="threeRankPoints"></div>
-        <p class="note" id="threeRankNote"></p>
       </div>
     </section>
   </main>

@@ -5,7 +5,7 @@
  * 不读取除 state.rooms 之外的全局状态。
  */
 
-import { analyzedOnly, charts, computeSegments, computeStats, danLabel, danToLevel, fmt, mean, median, normCdf, quantile, rollingMean, roomName, spearman, state, stdev } from "./core.js";
+import { analyzedOnly, charts, computeSegments, computeStats, danLabel, danToLevel, fmt, mean, median, normCdf, quantile, rollingMean, roomLabel, roomName, spearman, state, stdev } from "./core.js";
 
 // 两个 #rrggbb 之间线性插值，用来按段位高低取连续的色阶
 function mixColor(from, to, t) {
@@ -1244,7 +1244,7 @@ export function renderRankPoints(rows, opts = {}) {
           }
           const cur = Math.round(p.data[1]);
           const room = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
-          const roomName = { Jade: "玉之间", Gold: "金之间", Throne: "王座间", "Jade East": "玉之间（东）", "Gold East": "金之间（东）", "Throne East": "王座间（东）" }[room] || room || "";
+          const roomName = roomLabel(room, state.variant);
           const next = segments[segIdx + 1];
           const lv = danToLevel(seg.dan);
           const nextLv = next ? danToLevel(next.dan) : null;

@@ -416,6 +416,30 @@ export const STABLE_MIN_GAMES = 100;
 // 页头会挂一句提示；四象限、滚动均位也各自用这个门槛。
 export const SMALL_SAMPLE = 20;
 
+// 房间中文名。四麻三麻各一套：三麻都带「三」前缀，东场单独标出来。
+// 之前每个卡片各写一份字面量，改一处漏一处，这里统一。
+const ROOM_CN = {
+  Gold: "金之间",
+  Jade: "玉之间",
+  Throne: "王座间",
+  "Gold East": "金之间（东）",
+  "Jade East": "玉之间（东）",
+  "Throne East": "王座间（东）",
+};
+const ROOM_CN_3P = {
+  Gold: "三金南",
+  Jade: "三玉南",
+  Throne: "三王座南",
+  "Gold East": "三金东",
+  "Jade East": "三玉东",
+  "Throne East": "三王座东",
+};
+
+export function roomLabel(room, variant = "4p") {
+  if (!room) return "";
+  return (variant === "3p" ? ROOM_CN_3P : ROOM_CN)[room] || room;
+}
+
 export function computeStableLevel(rows, room) {
   const c = rankConstants();
   // 非玉/王座没有对应的罚分表，直接判「不适用」，不能落到「样本不足」上

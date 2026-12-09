@@ -56,7 +56,7 @@ export function renderAll() {
         : `样本 <b>${total}</b> 局 · 聚合统计`;
     }
     renderThree(state.dataset, room);
-    renderThreeRank(state.dataset, room, segments);
+    renderThreeRank(state.dataset, room, segments, rows);
     renderThreeRankChart(state.dataset, room, all);
     // 传对齐后的 segments 而不是 rows：renderRankPoints 拿到 rows 会自己再算一遍，
     // 把末点对齐覆盖掉，刻度与曲线末端又会分叉

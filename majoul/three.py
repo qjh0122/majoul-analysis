@@ -42,7 +42,9 @@ import requests
 from .config import WEB_DIR
 from .rankpts import (
     DAN_MAJOR,
+    LEVEL_FLOOR,
     LEVEL_NAMES,
+    LEVEL_ROOM,
     MAX_POINTS,
     VARIANTS,
     build_segments,
@@ -355,6 +357,10 @@ def build(
                 "levelNames": LEVEL_NAMES,
                 # 前端按筛选重算阶梯时要 *Ex3 → 杰3 的映射，缺了会在 danLabel 里抛错
                 "danMajor": DAN_MAJOR,
+                # 段位 → 主场房间：杰只能打三金，豪/圣只能打三玉。没有它前端只能按
+                # 「局数最多的房间」猜，升到豪1 之后会拿三金南那批局去算豪1
+                "levelRoom": LEVEL_ROOM,
+                "levelFloor": LEVEL_FLOOR,
                 "kontenDelta": KONTEN_DELTA_3,
                 "basePoint": BASE_POINT_3,
                 "variant": "3p",

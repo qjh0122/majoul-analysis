@@ -4,7 +4,7 @@
  * 视图只负责把已经算好的数摆到页面上，统计口径都在 core.js。
  */
 
-import { analyzedOnly, computeSegments, computeStats, danLabel, effTotals, fmt, mean, median, quantile, roomName, searchStableLevel, SMALL_SAMPLE, spearman, state } from "./core.js";
+import { analyzedOnly, computeSegments, computeStats, danLabel, effTotals, fmt, mean, median, quantile, roomLabel, roomName, searchStableLevel, SMALL_SAMPLE, spearman, state } from "./core.js";
 
 /* ------------------------------ 术语提示 ------------------------------ */
 
@@ -794,6 +794,50 @@ export function renderDecisions(rows) {
 // 段位这一页现在全部消费筛选后的 rows：筛「最近三个月」就只看这三个月的段位变化，
 // 筛「玉之间」就只按玉之间的对局重算。筛选器是贯通所有视图的，这一页不该例外。
 
+/* ------------------------ 段位三张卡（四麻三麻共用） ------------------------ */
+
+// 安定段位卡。四麻与三麻共用同一段 DOM，只有「几位率」这一格按玩法取不同下标
+// ——两边各写一份的后果是字段名、顺序、字号慢慢走形，两张页面并排看就对不上。
+function stableCardHtml(stable, { seat, latestDan }) {
+  const rates = stable.rates || [];
+  const idx = seat === "三位" ? 2 : 3;
+  const sub = stable.saturated
+    ? "按当前顺位率一直打，已超出段位表上限"
+    : stable.belowFloor
+      ? "按当前顺位率，这个房间的每一级都在掉分"
+      : "长期稳定到的段位";
+  const ladder = (stable.ladder || [])
+    .map((x) => `${x.label} ${x.expected > 0 ? "+" : ""}${x.expected}`)
+    .join(" · ");
+  return `
+    <div class="stable-main">
+      <div class="stable-value">${stable.label}</div>
+      <div class="stable-sub">${sub}</div>
+    </div>
+    <div class="stable-grid">
+      <div><span>样本</span><b>${stable.games} 局</b></div>
+      <div><span>${seat}率</span><b>${((rates[idx] ?? 0) * 100).toFixed(1)}%</b></div>
+      ${stable.saturated ? `<div><span>漂移</span><b>+${stable.drift} pt/局</b></div>` : ""}
+      ${stable.gamesToKonten ? `<div><span>到魂天</span><b>约 ${stable.gamesToKonten} 局</b></div>` : ""}
+      <div><span>范围末段位</span><b>${latestDan || "-"}</b></div>
+    </div>
+    <div class="stable-comp">各段期望：${ladder}</div>
+  `;
+}
+
+// 样本不够时的空态。房间由段位决定却局数不足，要说清「不是算不出，是还没打到」，
+// 否则会被读成功能坏了。
+function stableMissing({ have, room, variant, latestDan, needRoom, byCount }) {
+  const label = roomLabel(room, variant);
+  return {
+    title:
+      needRoom && needRoom !== byCount
+        ? `当前段位 ${latestDan || "-"} 只能打${label}，但这批数据里${label}只有 ${have} 局`
+        : `当前筛选只有 ${have} 局${label}对局，不足 ${SMALL_SAMPLE} 局`,
+    note: `逐级搜索至少要 ${SMALL_SAMPLE} 局同房间对局，否则每一级的期望都由一两局决定。`,
+  };
+}
+
 export function renderStableLevel(rows) {
   const host = document.getElementById("stableCard");
   const note = document.getElementById("stableNote");
@@ -817,79 +861,52 @@ export function renderStableLevel(rows) {
   const needRoom = major && c?.levelRoom ? c.levelRoom[major] : null;
   const room = needRoom || byCount;
   const stable = searchStableLevel(rows, room);
-  const roomLabel = { Jade: "玉之间", Gold: "金之间", Throne: "王座间", "Jade East": "玉之间（东）", "Gold East": "金之间（东）", "Throne East": "王座间（东）" }[room] || room || "";
+  const latestDan = latestRow ? danLabel(latestRow.dan) : "-";
+  const name = roomLabel(room);
 
   if (!stable || stable.insufficient) {
     const have = stable?.games ?? 0;
     const reason = !rows.length ? "empty" : (stable?.reason || "room");
-    const title = {
-      empty: "当前筛选条件下没有对局",
-      room: `「${roomLabel}」没有可用的段位表`,
-      noFourth: `${have} 局${roomLabel}里没有四位局，期望值无解`,
-      few: needRoom && needRoom !== byCount
-        ? `当前段位 ${latestRow ? danLabel(latestRow.dan) : "-"} 只能打${roomLabel}，但这批数据里${roomLabel}只有 ${have} 局`
-        : `当前筛选只有 ${have} 局${roomLabel}对局，不足 ${SMALL_SAMPLE} 局`,
-    }[reason];
-    host.innerHTML = `<div class="empty">${title}</div>`;
-    if (note) {
-      note.textContent = {
-        empty: "放宽时间或房间筛选后再看。",
-        room: "这个段位在牌谱屋的段位表里没有对应房间，无法逐级试算。",
-        noFourth: "四位率为 0 时期望 pt 不随段位变化，搜索找不到零点。",
-        few: `逐级搜索至少要 ${SMALL_SAMPLE} 局同房间对局，否则每一级的期望都由一两局决定。`,
+    if (reason !== "few") {
+      const title = {
+        empty: "当前筛选条件下没有对局",
+        room: `「${name}」没有可用的段位表`,
+        noFourth: `${have} 局${name}里没有四位局，期望值无解`,
       }[reason];
+      host.innerHTML = `<div class="empty">${title}</div>`;
+      if (note) {
+        note.textContent = {
+          empty: "放宽时间或房间筛选后再看。",
+          room: "这个段位在牌谱屋的段位表里没有对应房间，无法逐级试算。",
+          noFourth: "四位率为 0 时期望 pt 不随段位变化，搜索找不到零点。",
+        }[reason];
+      }
+      return;
     }
+    const m = stableMissing({ have, room, variant: "4p", latestDan, needRoom, byCount });
+    host.innerHTML = `<div class="empty">${m.title}</div>`;
+    if (note) note.textContent = m.note;
     return;
   }
 
-  // 当前段位取筛选范围内最后一局，避免「筛了旧数据却拿今天的段位比」；
-  // 上面的 room 判定已经取过一次，这里直接复用
-  const latest = latestRow;
-  const fourth = (stable.rates[3] * 100).toFixed(1);
-  const ladderText = stable.ladder
-    .map((x) => `${x.label} ${x.expected > 0 ? "+" : ""}${x.expected}`)
-    .join(" · ");
-  const sub = stable.saturated
-    ? "按当前顺位率一直打，已超出段位表上限"
-    : stable.belowFloor
-      ? "按当前顺位率，这个房间的每一级都在掉分"
-      : "长期稳定到的段位";
-
-  host.innerHTML = `
-    <div class="stable-main">
-      <div class="stable-value">${stable.label}</div>
-      <div class="stable-sub">${sub}</div>
-    </div>
-    <div class="stable-grid">
-      <div><span>样本</span><b>${stable.games} 局</b></div>
-      <div><span>四位率</span><b>${fourth}%</b></div>
-      ${
-        stable.saturated
-          ? `<div><span>漂移</span><b>+${stable.drift} pt/局</b></div>`
-          : ""
-      }
-      ${
-        stable.gamesToKonten
-          ? `<div><span>到魂天</span><b>约 ${stable.gamesToKonten} 局</b></div>`
-          : ""
-      }
-      <div><span>范围末段位</span><b>${latest?.dan ? danLabel(latest.dan) : "-"}</b></div>
-    </div>
-    <div class="stable-comp">各段期望：${ladderText}</div>
-  `;
+  host.innerHTML = stableCardHtml(stable, { seat: "四位", latestDan });
   if (note) {
     note.textContent =
-      `${stable.games} 局 ${roomLabel} · 末段位 ${latest?.dan ? danLabel(latest.dan) : "-"}` +
+      `${stable.games} 局 ${name} · 末段位 ${latestDan}` +
       ` · 逐级搜索，顺位率沿用实测、未扣对手变强`;
   }
 }
 
-export function renderCurrentSegment(rows) {
-  const host = document.getElementById("segScale");
-  const hint = document.getElementById("currentSegHint");
-  const note = document.getElementById("lastSegmentNote");
+// 段位刻度卡。四麻与三麻共用：三麻传后端算好并对齐过末端的 segments，
+// 不在这里重算——重算会丢掉末端对齐，刻度与走势又分叉。
+export function renderCurrentSegment(rows, opts = {}) {
+  const ids = { host: "segScale", hint: "currentSegHint", note: "lastSegmentNote", ...(opts.ids || {}) };
+  const variant = opts.variant || "4p";
+  const host = document.getElementById(ids.host);
+  const hint = document.getElementById(ids.hint);
+  const note = document.getElementById(ids.note);
   if (!host) return;
-  const segs = computeSegments(rows);
+  const segs = opts.segments || computeSegments(rows);
   if (!segs.length) {
     // 筛空了和「这批对局没有段位列」是两件事：后者要补抓，前者只要放宽
     host.innerHTML = rows.length
@@ -914,8 +931,10 @@ export function renderCurrentSegment(rows) {
   // 横向标尺：起点在 50%（因为起始分=满点一半），当前位置按满点比例铺
   const pct = Math.max(0, Math.min(100, (cur / full) * 100));
   const startPct = (start / full) * 100;
-  const room = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
-  const roomName = { Jade: "玉之间", Gold: "金之间", Throne: "王座间", "Jade East": "玉之间（东）", "Gold East": "金之间（东）", "Throne East": "王座间（东）" }[room] || room || "";
+  // 段内可能跨房间（三麻豪1 段就有金南 2 局 + 玉南 37 局）：
+  // 只写主房间会把局数说多，所以跨房间时直接写「跨房间」
+  const entries = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1]);
+  const roomName = entries.length > 1 ? "跨房间" : roomLabel(entries[0]?.[0], variant);
 
   host.innerHTML = `
     <div class="seg-head">
@@ -1255,126 +1274,48 @@ export function renderThree(data, room) {
   }
 }
 
-export function renderThreeRank(data, room, segments = []) {
+export function renderThreeRank(data, room, segments = [], rows = []) {
   const t = threeRoomOf(data, room);
   const host = document.getElementById("threeStableCard");
-  if (!host || !t) return;
-  const lv = t.level || {};
-  // 刻度卡与安定段位是两件事：样本不足只影响安定段位，刻度照样要有。
-  renderThreeScale(t, room, segments);
+  if (!host) return;
+  const note = document.getElementById("threeStableNote");
 
-  // 「全部」没有单一房间的顺位率可用：两个房间的对手强度与罚分不同，
-  // 混在一起算出来的安定段位没有含义。把两个房间的结果并列摆出来，
-  // 比一句「请选房间」有用——一眼能看到差一整段。
-  if (t.isAll) {
-    const cells = Object.values(data.rooms || {}).map((r) => {
-      const s = r.stable;
-      const value = s && !s.insufficient ? s.label : "样本不足";
-      return `<div><span>${r.roomLabel || ""}</span><b>${value}</b></div>`;
-    });
-    host.innerHTML = `
-      <div class="stable-main">
-        <div class="stable-value" style="font-size:21px;line-height:1.5">按房间看</div>
-        <div class="stable-sub">对手强度与罚分不同，合在一起没有意义</div>
-      </div>
-      <div class="stable-grid">${cells.join("")}</div>
-      <div class="stable-comp">选一个房间，可以看逐级期望与到魂天的局数。</div>
-    `;
-    const allNote = document.getElementById("threeStableNote");
-    if (allNote) {
-      allNote.textContent = "三金南与三玉南的安定段位可以差一整段；上方走势与刻度不受影响，是跨房间的连续阶梯。";
-    }
-    return;
-  }
+  // 刻度与走势同源：传后端算好并对齐过末端的 segments，不在这里重算
+  renderCurrentSegment(rows, {
+    segments,
+    variant: "3p",
+    ids: { host: "threeSegScale", hint: "threeSegHint", note: "threeSegNote" },
+  });
 
-  const stable = t.stable || null;
-  const roomLabel = t.roomLabel || "";
+  const c = data?.rankPoints?.constants;
+  const last = segments.length ? segments[segments.length - 1] : null;
+  const major = last?.dan && c?.danMajor ? c.danMajor[last.dan.slice(0, 2)] : null;
+  const needRoom = major && c?.levelRoom ? c.levelRoom[major] : null;
+  // 房间由段位决定，与四麻同一套：杰→三金，豪/圣→三玉。选中某个房间时以筛选为准
+  const pick = room || needRoom || data?.defaultRoom;
+  const r = data?.rooms?.[pick] || t;
+  const stable = r?.stable || null;
+  const latestDan = last ? last.label : r?.level?.label || "-";
 
   if (!stable || stable.insufficient) {
-    const have = stable?.games ?? t.count ?? 0;
-    const few = have < SMALL_SAMPLE;
-    host.innerHTML = `<div class="empty">${
-      few ? `当前房间只有 ${have} 局，不足 ${SMALL_SAMPLE} 局` : "这个房间没有足够的顺位数据"
-    }</div>`;
-    const note = document.getElementById("threeStableNote");
-    if (note) {
-      note.textContent = few
-        ? `安定段位需要至少 ${SMALL_SAMPLE} 局同房间对局；样本太少时结果会随几局剧烈跳动。`
-        : "牌谱屋没有给出这个房间的顺位分布。";
-    }
+    const have = stable?.games ?? r?.count ?? 0;
+    const m = stableMissing({
+      have,
+      room: pick,
+      variant: "3p",
+      latestDan,
+      needRoom: pick === needRoom ? needRoom : null,
+      byCount: null,
+    });
+    host.innerHTML = `<div class="empty">${m.title}</div>`;
+    if (note) note.textContent = m.note;
     return;
   }
 
-  const rates = stable.rates || [];
-  host.innerHTML = `
-    <div class="stable-main">
-      <div class="stable-value">${stable.label}</div>
-      <div class="stable-sub">在${roomLabel}一直打，长期稳定到的段位</div>
-    </div>
-    <div class="stable-grid">
-      <div><span>样本</span><b>${stable.games} 局</b></div>
-      <div><span>起点段位</span><b>${stable.start || lv.label || "-"}</b></div>
-      <div><span>三位率</span><b>${stable.lastRate ?? "-"}%</b></div>
-      <div><span>当前段位</span><b>${lv.label || "-"}</b></div>
-    </div>
-    <div class="stable-comp">各段期望 Pt：${(stable.ladder || [])
-      .map((x) => `${x.label} ${x.expected >= 0 ? "+" : ""}${x.expected}`)
-      .join(" · ")}</div>
-  `;
-  const note = document.getElementById("threeStableNote");
+  host.innerHTML = stableCardHtml(stable, { seat: "三位", latestDan });
   if (note) {
     note.textContent =
-      `${stable.games} 局 ${roomLabel} · 逐级搜索（杰金 / 豪玉 / 圣玉 / 魂王座），顺位率沿用本房间` +
-      (stable.gamesToKonten ? ` · 到魂天约 ${stable.gamesToKonten} 局` : "");
-  }
-}
-
-// 段位刻度：优先用「筛选后重算的阶梯末段」，没有逐局清单时退回牌谱屋的聚合值。
-// 两者只在一种情况下不同：牌谱屋按房间分开统计，而段位分是账号唯一的一套；
-// 同页出现两个分数（刻度取聚合值、走势取逐局推算）就是从这里来的。
-function renderThreeScale(t, room, segments) {
-  const scale = document.getElementById("threeSegScale");
-  const segNote = document.getElementById("threeSegNote");
-  if (!scale) return;
-  const lv = t?.level || {};
-  const roomLabel = t?.roomLabel || "";
-  const last = segments.length ? segments[segments.length - 1] : null;
-  const label = last?.label || lv.label || "-";
-  const max = Math.round(last?.maxPoint ?? lv.max ?? 0);
-  const score = Math.round(last?.endPoint ?? lv.score ?? 0);
-  const start = Math.round(last?.segStart ?? max / 2);
-  const games = last?.games ?? t?.count ?? 0;
-  // 副标题要的是「当前筛选下多少局」，不是末段几局：豪1 只有 2 局时写「2 局」会误导
-  const shown = segments.length ? segments.reduce((a, s) => a + (s.games || 0), 0) : games;
-  const pct = max ? Math.max(0, Math.min(100, (score / max) * 100)) : 0;
-  const startPct = max ? Math.max(0, Math.min(100, (start / max) * 100)) : 0;
-
-  scale.innerHTML = `
-    <div class="seg-head">
-      <div class="seg-dan">${label}</div>
-      <div class="seg-room">${roomLabel} · ${shown} 局</div>
-    </div>
-    <div class="seg-current">${score} <small>段内分</small></div>
-    <div class="seg-track">
-      <div class="seg-fill" style="width:${pct}%"></div>
-      <div class="seg-tick seg-tick-start" style="left:${startPct}%" title="本段起点"></div>
-      <div class="seg-now" style="left:${pct}%" title="当前 ${score}"></div>
-    </div>
-    <div class="seg-labels">
-      <span>0 <em>掉段线</em></span>
-      <span style="left:${startPct}%">${start} <em>本段起点</em></span>
-      <span style="right:0">${max} <em>升段线</em></span>
-    </div>
-    <div class="seg-dists">
-      <div><span>距升段</span><b>${max > score ? "还差 " + (max - score) : "已达升段线"}</b></div>
-      <div><span>距本段起点</span><b class="${score < start ? "neg" : "pos"}">${
-        score < start ? "低 " + (start - score) : "高 " + (score - start)
-      }</b></div>
-      <div><span>距掉段</span><b class="${score < start ? "neg" : ""}">${score}</b></div>
-    </div>
-  `;
-  if (segNote) {
-    segNote.textContent =
-      `${roomLabel} · 当前 ${label} ${score}/${max}` + (last ? " · 按逐局清单推算" : " · 牌谱屋聚合值");
+      `${stable.games} 局 ${r?.roomLabel || roomLabel(pick, "3p")} · 末段位 ${latestDan}` +
+      ` · 逐级搜索，顺位率沿用本房间实测`;
   }
 }
