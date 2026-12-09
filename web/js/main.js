@@ -162,11 +162,23 @@ let timeMenuBound = false;
 // 数据集只抓了南场（SAPK 模式 9/12/16），所以房间标签统一带「南」。
 // 将来把东场（8/11/15）也抓进来时，这里要改成按每局的 mode 取标签，
 // 并把 room 从「房间」升级成「房间 × 场数」两个维度。
-const ROOM_SHORT = { Gold: "金", Jade: "玉", Throne: "王座", Silver: "银" };
-const roomChipLabel = (room) => `${ROOM_SHORT[room] || state.rooms[room] || room}南`;
+const ROOM_SHORT = {
+  Gold: "金",
+  Jade: "玉",
+  Throne: "王座",
+  Silver: "银",
+  "Gold East": "金东",
+  "Jade East": "玉东",
+  "Throne East": "王座东",
+};
+// 东场标签本身已带「东」，不再拼「南」
+const roomChipLabel = (room) => {
+  const short = ROOM_SHORT[room] || state.rooms[room] || room;
+  return room.endsWith("East") ? short : `${short}南`;
+};
 
 function rebuildFilterChips() {
-  const order = ["Throne", "Jade", "Gold", "Silver"];
+  const order = ["Throne", "Throne East", "Jade", "Jade East", "Gold", "Gold East", "Silver"];
   const three = state.variant === "3p";
   // 三麻没有逐局记录，房间只能从聚合的 rooms 键里取，按局数多的排前面；
   // 四麻从对局里数，按段位高低排
@@ -187,7 +199,7 @@ function rebuildFilterChips() {
   // 只有牌效率那几项是各房间的聚合值，合计时按局数加权并在脚注说明。
   const allChip = `<button class="chip${state.filters.room ? "" : " is-active"}" data-room="">全部</button>`;
   roomHost.innerHTML =
-    (three ? allChip : "") +
+    allChip +
     rooms
       .map(
         (r) =>

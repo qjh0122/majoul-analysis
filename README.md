@@ -59,11 +59,11 @@ python -m majoul datasets                               # 重建索引，页面�
 
 ## 多份数据集
 
-主数据集保持 `web/data/dataset.json`，其余放成 `web/data/dataset-<名字>.json`，再跑 `python -m majoul datasets` 重建索引，页面上会出现切换器。默认打开的始终是 `dataset.json`。
+主数据集由 `web/data/default.json` 指定（`{"4p": "dataset-xxx.json", "3p": "..."}`，该文件不入库）；其余放成 `web/data/dataset-<名字>.json`，再跑 `python -m majoul datasets` 重建索引，页面上会出现切换器。没配置时退回 `dataset.json`。
 
 ## 限制
 
-- 四麻与三麻的**南场**；牌谱屋本身不收银/铜之间的对局，低段位抓不到数据
+- 四麻与三麻的**南场与东场**（东风战有单独的房间加算，段位曲线两场合着算）；牌谱屋本身不收银/铜之间的对局，低段位抓不到数据
 - 三麻没有 Mortal 评分：mjai 只收四麻半庄，所以没有 Rating、牌效率评分与逐手复盘
 - **仓库不含任何对局数据**：`data/`、`web/data/*.json` 都在 `.gitignore` 里，clone 下来是空的
 - 抓取与跑评分都要用自己的凭据；评分约 ¥0.03/局（500 局约 ¥15）

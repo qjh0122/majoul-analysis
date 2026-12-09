@@ -43,6 +43,20 @@ def test_delta_point_jade_first_place():
     assert got == 125
 
 
+def test_east_room_has_its_own_delta():
+    """东风战是单独一档加算，不是南场的值。
+
+    漏掉 East 键会让 delta_point 把东场局当「房间不在表内」直接返回 0，
+    段位曲线就在打了东场的那几局原地不动——看起来像曲线算错了。
+    """
+    # 四麻金东一位：ceil(0 + 15 + 40) = 55；金南同位是 95
+    assert rankpts.delta_point({"room": "Gold East", "rank": 1, "scoreDelta": 0}, 3, 1) == 55
+    assert rankpts.delta_point({"room": "Gold", "rank": 1, "scoreDelta": 0}, 3, 1) == 95
+    # 三麻三金东一位：ceil(0 + 15 + 55) = 70；三金南同位是 120
+    assert rankpts.delta_point({"room": "Gold East", "rank": 1, "scoreDelta": 0}, 3, 1, variant="3p") == 70
+    assert rankpts.delta_point({"room": "Gold", "rank": 1, "scoreDelta": 0}, 3, 1, variant="3p") == 120
+
+
 def test_delta_point_fourth_place_subtracts_penalty():
     # ceil(-10 - 15 + 0) = -25，再减圣1 的罚分 210
     got = rankpts.delta_point({"room": "Jade", "rank": 4, "scoreDelta": -10000}, 5, 1)

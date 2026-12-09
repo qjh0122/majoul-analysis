@@ -1057,12 +1057,14 @@ export function renderRankPoints(rows, opts = {}) {
         : mixColor("#b79a6b", "#4a8569", hiLevel === loLevel ? 0.5 : (level - loLevel) / (hiLevel - loLevel));
     const x0 = offset;
     const x1 = offset + seg.games;
+    // 段位固定起点（600/700/1000/1400）。筛选成片段时首局的局前分可能低于它，
+    // 那条线仍按固定起点画，才能和右侧刻度卡的「本段起点」对上。
+    const start0 = seg.segStart ?? seg.startPoint;
 
-    // 段与段首尾相接：本段第一点先落在上一段的末分上，再垂直落到本段起点，
-    // 跨段就是一条竖线，而不是两格空白。早先每段末尾塞一个 null、再把 offset 加 2，
-    // 四段连起来就多出好几处断口，整张图看着松。
+    // 段与段紧挨着但不相连：上一段末点与下一段起点在同一个 x 上，
+    // 各自画各自的点，中间不画竖线——升段是「分数跳到新段起点」，
+    // 连起来反而像一局打出来的暴跌。
     const data = [];
-    if (i > 0) data.push([x0, segments[i - 1].endPoint]);
     seg.points.forEach((v, j) => data.push([offset + j, v]));
     series.push({
       name: names[i],
@@ -1107,7 +1109,7 @@ export function renderRankPoints(rows, opts = {}) {
     series.push({
       name: `${names[i]} 起始线`,
       type: "line",
-      data: [[x0, seg.startPoint], [x1, seg.startPoint]],
+      data: [[x0, start0], [x1, start0]],
       showSymbol: false,
       silent: true,
       lineStyle: { color: "#6f8f80", type: "dashed", width: isCurrent ? 1.2 : 0.9, opacity: isCurrent ? 0.8 : 0.45 },
@@ -1122,7 +1124,7 @@ export function renderRankPoints(rows, opts = {}) {
       type: "scatter",
       data: [
         { value: [midX, seg.maxPoint], name: "满", label: { position: "top", color: "#b3372f" } },
-        { value: [midX, seg.startPoint], name: "起", label: { position: "bottom", color: "#4f6f62" } },
+        { value: [midX, start0], name: "起", label: { position: "bottom", color: "#4f6f62" } },
       ],
       symbol: "circle",
       symbolSize: 1,
@@ -1234,15 +1236,35 @@ export function renderRankPoints(rows, opts = {}) {
           );
           if (!p) return "";
           const x = p.data[0];
-          let acc = 0, seg = segments[segments.length - 1], idx = 0;
-          for (const s of segments) {
-            if (x <= acc + s.games) { seg = s; idx = x - acc; break; }
+          let acc = 0, segIdx = 0, seg = segments[0], idx = 0;
+          for (let k = 0; k < segments.length; k++) {
+            const s = segments[k];
+            if (x <= acc + s.games) { seg = s; segIdx = k; idx = x - acc; break; }
             acc += s.games;
           }
+          const cur = Math.round(p.data[1]);
           const room = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
-          const roomName = { Jade: "玉之间", Gold: "金之间", Throne: "王座间" }[room] || room || "";
-          return `<b>${roomName} · ${seg.label}</b><br/>第 ${idx} 局 · 段内 ${Math.round(p.data[1])} 点<br/>` +
-            `起 ${seg.startPoint} / 满 ${seg.maxPoint} · 距升段 ${Math.round(seg.maxPoint - p.data[1])}<br/>${seg.dates[Math.min(idx, seg.dates.length - 1)]}`;
+          const roomName = { Jade: "玉之间", Gold: "金之间", Throne: "王座间", "Jade East": "玉之间（东）", "Gold East": "金之间（东）", "Throne East": "王座间（东）" }[room] || room || "";
+          const next = segments[segIdx + 1];
+          const lv = danToLevel(seg.dan);
+          const nextLv = next ? danToLevel(next.dan) : null;
+          const atEnd = idx >= seg.games;
+          // 每段只有最后一局能是升段战／掉段战：段是按 dan 切的，超满点那一局的
+          // dan 仍记旧段位，下一局才换。看分数而不只是看段界，才标得准。
+          const rose = atEnd && cur >= Math.round(seg.maxPoint);
+          const fell = atEnd && next && lv != null && nextLv != null && nextLv < lv;
+          const head =
+            idx === 0
+              ? `段起点 · 段内 ${cur} 点`
+              : `第 ${idx} 局 · 段内 ${cur} 点`;
+          const tail = rose
+            ? `<b>升段战</b> · 满 ${Math.round(seg.maxPoint)}，此局后升入 ${next ? next.label : "下一段"}`
+            : fell
+              ? `<b>掉段战</b> · 此局后跌回 ${next.label}`
+              : cur >= seg.maxPoint
+                ? `满 ${Math.round(seg.maxPoint)} · 已达升段线`
+                : `起 ${Math.round(seg.startPoint)} / 满 ${Math.round(seg.maxPoint)} · 距升段 ${Math.round(seg.maxPoint - cur)}`;
+          return `<b>${roomName} · ${seg.label}</b><br/>${head}<br/>${tail}<br/>${seg.dates[Math.min(idx, seg.dates.length - 1)] || ""}`;
         },
       },
       xAxis: {
@@ -1269,7 +1291,7 @@ export function renderRankPoints(rows, opts = {}) {
   if (hint) {
     hint.textContent =
       opts.hintText ||
-      (`${segments.length} 个小段 · 菱形=段起点，红虚线=升段线，灰虚线=起始线` + (drops.length ? " · ▼=掉段" : ""));
+      (`${segments.length} 个小段 · 菱形=筛选后首局，红虚线=升段线，灰虚线=段起点` + (drops.length ? " · ▼=掉段" : ""));
   }
   if (note) {
     // 各段起/满点为何不同、菱形为何是「那一刻的分数」都在标题的 ? 里；这里只留唯一一处会误读的点
@@ -1278,7 +1300,7 @@ export function renderRankPoints(rows, opts = {}) {
     note.textContent =
       `${total} 局 · ${segments.length} 段` +
       (drops.length ? ` · ${drops.length} 次掉段` : "") +
-      (segments.length > 1 ? " · 跨段竖线=分数回到新段起点" : "");
+      (segments.length > 1 ? " · 段间跳变=分数回到新段起点" : "");
   }
 }
 

@@ -55,8 +55,22 @@ from .rankpts import (
 )
 
 API = "https://5-data.amae-koromo.com/api/v2/pl3"
-MODE_ROOM = {"22": "Gold", "24": "Jade", "26": "Throne"}
-ROOM_CN = {"Gold": "三金南", "Jade": "三玉南", "Throne": "三王座南"}
+MODE_ROOM = {
+    "21": "Gold East",
+    "22": "Gold",
+    "23": "Jade East",
+    "24": "Jade",
+    "25": "Throne East",
+    "26": "Throne",
+}
+ROOM_CN = {
+    "Gold": "三金南",
+    "Jade": "三玉南",
+    "Throne": "三王座南",
+    "Gold East": "三金东",
+    "Jade East": "三玉东",
+    "Throne East": "三王座东",
+}
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 # 三麻那套常量只在 rankpts.VARIANTS 里定义一次，这里取引用而不是再抄一份数值：
@@ -278,7 +292,7 @@ def _align_tail(segments: list[dict], target: float | None) -> float | None:
 def build(
     player_id: int,
     out: Path | None = None,
-    modes: tuple[str, ...] = ("22", "24", "26"),
+    modes: tuple[str, ...] = ("21", "22", "23", "24", "25", "26"),
     data_dir: Path | None = None,
 ) -> Path:
     rooms: dict[str, dict] = {}

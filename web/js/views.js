@@ -817,7 +817,7 @@ export function renderStableLevel(rows) {
   const needRoom = major && c?.levelRoom ? c.levelRoom[major] : null;
   const room = needRoom || byCount;
   const stable = searchStableLevel(rows, room);
-  const roomLabel = { Jade: "玉之间", Gold: "金之间", Throne: "王座间" }[room] || room || "";
+  const roomLabel = { Jade: "玉之间", Gold: "金之间", Throne: "王座间", "Jade East": "玉之间（东）", "Gold East": "金之间（东）", "Throne East": "王座间（东）" }[room] || room || "";
 
   if (!stable || stable.insufficient) {
     const have = stable?.games ?? 0;
@@ -915,7 +915,7 @@ export function renderCurrentSegment(rows) {
   const pct = Math.max(0, Math.min(100, (cur / full) * 100));
   const startPct = (start / full) * 100;
   const room = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
-  const roomName = { Jade: "玉之间", Gold: "金之间", Throne: "王座间" }[room] || room || "";
+  const roomName = { Jade: "玉之间", Gold: "金之间", Throne: "王座间", "Jade East": "玉之间（东）", "Gold East": "金之间（东）", "Throne East": "王座间（东）" }[room] || room || "";
 
   host.innerHTML = `
     <div class="seg-head">
