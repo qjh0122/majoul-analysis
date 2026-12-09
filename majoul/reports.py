@@ -97,12 +97,6 @@ def snake_to_camel(name: str) -> str:
     return first + "".join(x.title() for x in rest)
 
 
-def snake_to_camel(name: str) -> str:
-    """reports 的蛇形列名 → 前端字段名（dataset 统一用它，避免两处手写映射）。"""
-    first, *rest = name.split("_")
-    return first + "".join(x.title() for x in rest)
-
-
 # 宝牌指示牌 → 宝牌。数牌 9→1；风牌 东南西北循环；三元牌 白发中循环。
 # mjai 的牌表示：E/S/W/N 为风，P/F/C 为白/发/中，'5pr' 这类是赤五。
 _NEXT_TILE = {"E": "S", "S": "W", "W": "N", "N": "E", "P": "F", "F": "C", "C": "P"}

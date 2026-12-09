@@ -97,26 +97,6 @@ def test_stat_tabs_warn_when_denominator_is_tiny() -> None:
     assert "比例仅供参考" in block
 
 
-def test_stat_tabs_warn_when_denominator_is_tiny() -> None:
-    """「立直后和牌 100.0%」在 3 局样本上就是 3/3，光看百分号读不出来。"""
-    start = VIEWS.index("export function renderStats")
-    block = VIEWS[start : VIEWS.index("export function renderProcessOutcome")]
-    assert "mainDenom" in block
-    assert "比例仅供参考" in block
-
-
-def test_selfcheck_states_its_scope_at_the_top() -> None:
-    """这张卡固定吃全量，与筛选结果同屏。范围必须写在卡片最上面，
-    只在页脚补一句「不受筛选影响」会被上方的绿条盖过去。"""
-    start = VIEWS.index("export function renderSelfcheck")
-    block = VIEWS[start : VIEWS.index("/* ------------------------------ 牌效率")]
-    assert "sc-scope" in block
-    assert "本卡仍用全部" in block
-    assert "不随上方筛选变化" in block
-    # 页脚那句已经并进横幅，不能两处各写一遍
-    assert "不受上方筛选影响" not in block
-
-
 def test_selfcheck_states_its_scope_at_the_top() -> None:
     """这张卡固定吃全量，与筛选结果同屏。范围必须写在卡片最上面，
     只在页脚补一句「不受筛选影响」会被上方的绿条盖过去。"""

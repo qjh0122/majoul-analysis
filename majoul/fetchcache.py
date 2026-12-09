@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import requests
@@ -16,14 +17,17 @@ import requests
 # 一局的原始 JSON 几十万到几百万字符，60 份足够覆盖两个回填步骤的并发窗口
 _MAX_ENTRIES = 60
 _CACHE: dict[str, dict] = {}
+_LOCK = threading.Lock()
 
 
 def clear() -> None:
-    _CACHE.clear()
+    with _LOCK:
+        _CACHE.clear()
 
 
 def cached(url: str) -> bool:
-    return url in _CACHE
+    with _LOCK:
+        return url in _CACHE
 
 
 def download(
@@ -34,8 +38,9 @@ def download(
     timeout: int = 30,
 ) -> dict | None:
     """取原始 JSON；命中缓存直接返回。404 视为没有报告，不重试。"""
-    if url in _CACHE:
-        return _CACHE[url]
+    with _LOCK:
+        if url in _CACHE:
+            return _CACHE[url]
 
     for attempt in range(retries):
         try:
@@ -50,9 +55,10 @@ def download(
             time.sleep(1.5 * (attempt + 1))
             continue
 
-        if len(_CACHE) >= _MAX_ENTRIES:
-            _CACHE.clear()
-        _CACHE[url] = doc
+        with _LOCK:
+            if len(_CACHE) >= _MAX_ENTRIES:
+                _CACHE.clear()
+            _CACHE[url] = doc
         return doc
 
     return None

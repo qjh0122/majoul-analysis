@@ -279,11 +279,6 @@ def build(games: list[dict], player_name: str, player_id: int | None) -> dict:
     scores = rankpts.game_scores(games)
     games = [{**g, "danScore": scores[g["uuid"]]} if g.get("uuid") in scores else g for g in games]
 
-    # 段内分按 uuid 补进拷贝，不改入参——否则同一份数据重复 build 会得到不同的
-    # sourceHash（第一次调用给 games 加了字段，第二次序列化就变了）
-    scores = rankpts.game_scores(games)
-    games = [{**g, "danScore": scores[g["uuid"]]} if g.get("uuid") in scores else g for g in games]
-
     return {
         # 1.3：每局新增 pt / danStart / danMax / danScore，rankPoints 带公式常量，
         #      供前端按筛选条件重算段位页（1.2 加了 junme）
