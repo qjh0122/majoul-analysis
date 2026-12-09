@@ -79,6 +79,11 @@ class Settings:
         return self.data_dir / "paipu_list.csv"
 
     @property
+    def paipu_list_3p(self) -> Path:
+        """三麻清单。四麻三麻段位互不相通，两份清单也不混在一起。"""
+        return self.data_dir / "paipu_list_3p.csv"
+
+    @property
     def results(self) -> Path:
         return self.data_dir / "mortal_results.csv"
 

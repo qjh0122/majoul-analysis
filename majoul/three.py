@@ -1,16 +1,17 @@
-"""三麻（三人麻将）聚合数据抓取与数据集生成。
+"""三麻（三人麻将）数据抓取与数据集生成。
 
-牌谱屋的三麻在 ``pl3`` 接口下，与四麻 ``pl4`` 只差一个路径段。逐局记录
-（``player_records``）需要 CAP 验证码（429 + ``x-cap-token-required``），这里不碰；
-只取两个不需要验证码的聚合接口：
+数据来自两处，各有分工：
 
-* ``player_stats``：局数、段位、段位分、顺位率、各顺位平均终局点
-* ``player_extended_stats``：和了率、放铳率等，牌谱屋从牌谱算出的聚合值
+* **聚合**：``pl3`` 接口的 ``player_stats`` 与 ``player_extended_stats``，免验证码，
+  给局数、段位分、顺位率、各顺位平均终局点、和了率放铳率。
+* **逐局**：姊妹站点 ``ikeda.sapk.ch`` 的对局列表，走浏览器读已渲染的行。接口
+  ``player_records`` 要 CAP 令牌（429 + ``x-cap-token-required``），但页面自己会
+  兑换令牌再把列表渲染出来——和四麻同一条路，只是主站会把 21–26 这些模式码
+  重定向到四麻，必须换域名。
 
-因此三麻没有逐局数据：没有 pt 走势、没有对局列表、没有 Mortal 评分
-（mjai 只收四麻半庄）。但 ``player_stats`` 带 ``rank_rates`` 与
-``rank_avg_score``，所以「总览」与「段位」两块都能算——安定段位走的是和四麻
-同一条逐级搜索，只换一套常量。其余四个视图需要逐局记录，页面上不出现。
+有了逐局清单，段位分走势就能直接按「第 N 局」画出来，和四麻共用一条
+``build_segments``。仍然缺的是 Mortal 评分（mjai 只收四麻半庄），所以三麻没有
+Rating、牌效率与逐手复盘。
 
 一个玩家可能同时有三金南与三玉南的记录（段位分各自独立），所以一份数据集里
 按房间存多份聚合，页面上用房间 chips 切换，和四麻的「房间单选」保持一致。
@@ -30,6 +31,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import time
 from datetime import datetime
@@ -38,19 +40,32 @@ from pathlib import Path
 import requests
 
 from .config import WEB_DIR
-from .rankpts import LEVEL_NAMES, MAX_POINTS, VARIANTS, search_stable_agg
+from .rankpts import (
+    LEVEL_NAMES,
+    MAX_POINTS,
+    VARIANTS,
+    build_segments,
+    dan_parts,
+    delta_point,
+    game_scores,
+    max_point,
+    search_stable_agg,
+    starting_point,
+)
 
 API = "https://5-data.amae-koromo.com/api/v2/pl3"
 MODE_ROOM = {"22": "Gold", "24": "Jade", "26": "Throne"}
 ROOM_CN = {"Gold": "三金南", "Jade": "三玉南", "Throne": "三王座南"}
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
-# 三麻南场常量，取自牌谱屋 src/data/types/metadata.ts 与 level.ts
-RANK_DELTA_3 = [15, 0, -15]
-MODE_DELTA_3 = {"Gold": [105, 0, 0], "Jade": [160, 0, 0], "Throne": [240, 0, 0]}
-BASE_POINT_3 = 35000
-PENALTY_3 = [0, 0, 0, 20, 40, 60, 80, 100, 120, 165, 190, 215, 240, 265, 290, 320]
-KONTEN_DELTA_3 = {"Throne": [50, 0, -50]}
+# 三麻那套常量只在 rankpts.VARIANTS 里定义一次，这里取引用而不是再抄一份数值：
+# 抄一份的结果是改了罚分表两边不同步，而且还不会报错。
+_THREE = VARIANTS["3p"]
+RANK_DELTA_3 = _THREE["rank"]
+MODE_DELTA_3 = _THREE["mode"]
+BASE_POINT_3 = _THREE["base"]
+PENALTY_3 = _THREE["penalty"]
+KONTEN_DELTA_3 = _THREE["konten"]
 # 安定段位的最小样本：与前端 SMALL_SAMPLE 一致，低于这个数只报「样本不足」
 STABLE_MIN_GAMES = 20
 
@@ -163,10 +178,107 @@ def _room_payload(mode: str, stats: dict, ext: dict) -> dict:
     }
 
 
+def load_games(path: Path) -> list[dict]:
+    """读三麻清单，转成与四麻同构的逐局记录。
+
+    三麻的终局点数以 35000 为基准，``scoreDelta`` 直接减基准点即可；pt 与段内分
+    仍走 ``rankpts``，只把 variant 换成 ``3p``——两套表除了常量完全同构，所以
+    走势、分段、升段线不需要各写一份。
+    """
+    if not path.exists():
+        return []
+    out: list[dict] = []
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            if not row.get("uuid"):
+                continue
+            try:
+                score = int(row.get("score") or 0)
+                rank = int(row.get("rank") or 0)
+            except ValueError:
+                continue
+            parts = dan_parts((row.get("dan") or "").strip())
+            game = {
+                "uuid": row["uuid"],
+                "startTime": row.get("start_time", ""),
+                "room": row.get("room", ""),
+                "rank": rank,
+                "scoreDelta": score - BASE_POINT_3,
+                "finalScore": score,
+                "dan": (row.get("dan") or "").strip(),
+                "oppDan": float(row["opp_dan"]) if row.get("opp_dan") else None,
+                "paipuUrl": row.get("paipu_url"),
+                "pt": delta_point(
+                    {"room": row.get("room"), "rank": rank, "scoreDelta": score - BASE_POINT_3},
+                    *parts,
+                    variant="3p",
+                )
+                if parts
+                else None,
+                "danStart": starting_point(*parts) if parts else None,
+                "danMax": max_point(*parts) if parts else None,
+            }
+            out.append(game)
+
+    scores = game_scores(out, "3p")
+    for game in out:
+        game["danScore"] = scores.get(game["uuid"])
+    out.sort(key=lambda g: g["startTime"], reverse=True)
+    return out
+
+
+def _segments(games: list[dict]) -> list[dict]:
+    """预计算段位阶梯。三麻不走前端重算：没有 Rating 筛选，段位分也不该被筛。"""
+    out: list[dict] = []
+    for seg in build_segments(games, "3p"):
+        parts = dan_parts(seg["dan"])
+        out.append(
+            {
+                "dan": seg["dan"],
+                "label": seg["label"],
+                "startPoint": seg["startPoint"],
+                "segStart": starting_point(*parts) if parts else seg["startPoint"],
+                "maxPoint": seg["maxPoint"],
+                "dropPoint": seg["dropPoint"],
+                "points": seg["points"],
+                "dates": seg["dates"],
+                "games": seg["games"],
+                "rooms": seg["rooms"],
+                "endPoint": seg["endPoint"],
+            }
+        )
+    return out
+
+
+def _align_tail(segments: list[dict], target: float | None) -> float | None:
+    """把最后一段的末端对齐到牌谱屋聚合值，残差按段内局数匀摊。
+
+    逐局 pt 是按公式反推的，个别局会差几分；不清零的话，走势图末端和同一页
+    「当前段位刻度」上的聚合分会对不上，两个数摆在一起就是自相矛盾。这里以
+    牌谱屋为准（它是官方口径），只调整形状不改结论：段起点不动，末端精确等于
+    聚合值，中间点最多被挪「残差 ÷ 局数」。
+    """
+    if not segments or target is None:
+        return None
+    last = segments[-1]
+    points = last["points"]
+    n = len(points) - 1
+    if n <= 0:
+        return None
+    drift = round(target - points[-1], 1)
+    if abs(drift) < 0.5:
+        return 0.0
+    step = drift / n
+    last["points"] = [points[0]] + [round(points[i] + step * i, 1) for i in range(1, n + 1)]
+    last["endPoint"] = last["points"][-1]
+    return drift
+
+
 def build(
     player_id: int,
     out: Path | None = None,
     modes: tuple[str, ...] = ("22", "24", "26"),
+    data_dir: Path | None = None,
 ) -> Path:
     rooms: dict[str, dict] = {}
     nickname = None
@@ -182,13 +294,39 @@ def build(
     if not rooms:
         raise SystemExit(f"牌谱屋没有 {player_id} 的三麻记录")
 
+    games = load_games((data_dir or Path("data") / str(player_id)) / "paipu_list_3p.csv")
+    segments = _segments(games) if games else []
+
+    # 清单与聚合对账：两边局数不一致，说明列表没抓全（虚拟表格漏行），
+    # 这时走势图会少一段，宁可在终端喊一声，也不要静默出一张缺口的图。
+    if games:
+        for room, agg in rooms.items():
+            got = sum(1 for g in games if g["room"] == room)
+            if got != agg["count"]:
+                print(f"  ⚠ {ROOM_CN.get(room, room)}：清单 {got} 局，聚合接口 {agg['count']} 局", flush=True)
+
+        tail_room = games[0]["room"]
+        target = (rooms.get(tail_room, {}).get("level") or {}).get("score")
+        if (drift := _align_tail(segments, target)) is not None and abs(drift) >= 0.5:
+            print(
+                f"  末端对齐：推算 {round(segments[-1]['endPoint'] - drift)} → 聚合 {target}"
+                f"（残差 {drift:+.0f} 分摊到 {segments[-1]['games']} 局）",
+                flush=True,
+            )
+
     total = sum(r["count"] for r in rooms.values())
     default = max(rooms.items(), key=lambda kv: kv[1]["count"])[0]
+    latest = segments[-1] if segments else None
     data = {
         "variant": "3p",
         "player": {"name": nickname or str(player_id), "sapkId": player_id},
         "games": [],
-        "stats": {"total": total, "analyzed": 0, "lastGame": None},
+        "stats": {
+            "total": total,
+            "analyzed": 0,
+            "lastGame": games[0]["startTime"] if games else None,
+            "played": len(games),
+        },
         "rooms": rooms,
         "defaultRoom": default,
         "rankPoints": {
@@ -201,9 +339,14 @@ def build(
                 "kontenDelta": KONTEN_DELTA_3,
                 "basePoint": BASE_POINT_3,
                 "variant": "3p",
-            }
+            },
+            "segments": segments,
+            "latestDan": latest["dan"] if latest else None,
+            "latestDanLabel": latest["label"] if latest else None,
+            "mainRoom": default,
+            "scope": f"逐局清单 {len(games)} 局",
         },
-        "capabilities": ["overview", "rank", "rooms"],
+        "capabilities": ["overview", "rank", "rooms"] + (["trend"] if segments else []),
         "importedAt": datetime.now().isoformat(timespec="seconds"),
     }
 
@@ -216,13 +359,19 @@ def build(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m majoul three",
-        description="抓三麻聚合数据，生成 dataset-3p-<ID>.json（无逐局记录）",
+        description="抓三麻数据，生成 dataset-3p-<ID>.json（聚合 + 逐局清单带来的走势）",
     )
     ap.add_argument("--player-id", type=int, required=True)
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="逐局清单所在目录，省略时用 data/<ID>；清单要先跑 crawl --modes 22,24",
+    )
     args = ap.parse_args(argv)
 
-    path = build(args.player_id, args.out)
+    path = build(args.player_id, args.out, data_dir=args.data_dir)
     data = json.loads(path.read_text(encoding="utf-8"))
     print(f"输出 {path}")
     print(f"  {data['player']['name']} · 共 {data['stats']['total']} 局")

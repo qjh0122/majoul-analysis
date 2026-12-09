@@ -13,12 +13,29 @@ export function renderAll() {
   // 三麻没有逐局记录（牌谱屋的 records 接口要验证码），所有按局统计的卡片都不成立，
   // 只渲染聚合总览，其余视图在导航里就不出现
   if (state.variant === "3p") {
-    // 三麻能算的两块：总览（聚合 KPI + 牌效率 + 顺位分布）与段位（安定段位 + 刻度）。
-    // 其余四个视图需要逐局记录，导航里不出现。
+    // 三麻能算的三块：总览（聚合 KPI + 牌效率 + 顺位分布）、段位（安定段位 + 刻度）、
+    // 段位分走势（逐局清单切段，后台算好，前端不再重算）。
     const room = state.filters.room;
+    const segments = state.dataset?.rankPoints?.segments || [];
+    // 页头徽标是四麻的口径（已分析/剔除），三麻不适用；留着上一次的 513 局
+    // 会让人以为三麻有 513 局，所以这里改写成本数据集的口径
+    const total = state.dataset?.stats?.total ?? 0;
+    const played = state.dataset?.stats?.played ?? 0;
+    const badge = document.getElementById("sampleBadge");
+    if (badge) {
+      badge.innerHTML = `样本 <b>${total}</b> 局` + (played ? ` · 逐局清单 <b>${played}</b> 局` : " · 聚合统计");
+    }
     renderThree(state.dataset, room);
     renderThreeRank(state.dataset, room);
     renderThreeRankChart(state.dataset, room);
+    renderRankPoints([], {
+      segments,
+      ids: { chart: "threeRankPoints", hint: "threeRankHint", note: "threeRankNote" },
+      hintText: segments.length ? `${segments.length} 个小段 · 菱形=段起点，红虚线=升段线` : "",
+      emptyNote: segments.length
+        ? ""
+        : "还没有三麻逐局清单：先跑 python -m majoul crawl --modes 22,24，再跑 majoul three。",
+    });
     return;
   }
   const s = computeStats(rows);
@@ -544,7 +561,7 @@ export async function loadDataset(file, list = []) {
 // 新脚本要绑的节点旧骨架里没有，表现就是整页一句「数据集加载失败」。
 // 缺关键节点时带 ?v= 时间戳重载一次（绕过 HTML 缓存），并用 sessionStorage 防循环。
 const SKEW_KEY = "majoul.skewReload";
-const REQUIRED_NODES = ["statTabs", "statPanels", "threeTabs", "gamesTable", "mobileNav"];
+const REQUIRED_NODES = ["statTabs", "statPanels", "threeTabs", "threeRankPoints", "gamesTable", "mobileNav"];
 
 function pageIsStale() {
   return REQUIRED_NODES.some((id) => !document.getElementById(id));

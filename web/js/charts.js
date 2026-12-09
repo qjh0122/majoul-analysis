@@ -995,14 +995,16 @@ export function renderRatingBins(rows) {
 
 /* ------------------------------ 自查报告 ------------------------------ */
 
-export function renderRankPoints(rows) {
-  const chart = ensureChart("chartRankPoints");
-  const hint = document.getElementById("rankChartHint");
-  const note = document.getElementById("rankPointsNote");
+export function renderRankPoints(rows, opts = {}) {
+  const ids = opts.ids || {};
+  const chart = ensureChart(ids.chart || "chartRankPoints");
+  const hint = document.getElementById(ids.hint || "rankChartHint");
+  const note = document.getElementById(ids.note || "rankPointsNote");
   if (!chart) return;
 
-  // 用筛选后的对局重建轨迹：只看最近三个月时，图上就只出现这三个月走过的段
-  const segments = computeSegments(rows);
+  // 用筛选后的对局重建轨迹：只看最近三个月时，图上就只出现这三个月走过的段。
+  // 三麻没有筛选，走 opts.segments 传入后台预计算的阶梯，两边画法完全一样。
+  const segments = opts.segments || computeSegments(rows);
 
   if (!segments.length) {
     chart.clear();
@@ -1010,9 +1012,11 @@ export function renderRankPoints(rows) {
       title: { text: "当前筛选下无段位数据", left: "center", top: "middle", textStyle: { fontSize: 13, color: "#8a8880", fontWeight: 400 } },
     });
     if (hint) hint.textContent = "";
-    if (note) note.textContent = rows.length
-      ? "这些对局没有段位列。重新运行 python -m majoul crawl 可补抓。"
-      : "当前筛选条件下没有对局。";
+    if (note) {
+      note.textContent =
+        opts.emptyNote ||
+        (rows.length ? "这些对局没有段位列。重新运行 python -m majoul crawl 可补抓。" : "当前筛选条件下没有对局。");
+    }
     return;
   }
 
@@ -1218,7 +1222,8 @@ export function renderRankPoints(rows) {
 
   if (hint) {
     hint.textContent =
-      `${segments.length} 个小段 · 菱形=窗口起点，红虚线=升段线` + (drops.length ? " · ▼=掉段" : "");
+      opts.hintText ||
+      (`${segments.length} 个小段 · 菱形=窗口起点，红虚线=升段线` + (drops.length ? " · ▼=掉段" : ""));
   }
   if (note) {
     // 各段起/满点为何不同、菱形为何是「那一刻的分数」都在标题的 ? 里；这里只留唯一一处会误读的点

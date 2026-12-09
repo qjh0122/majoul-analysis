@@ -23,7 +23,7 @@
 
 说明文字收在标题旁的 `?` 和侧栏「指标口径说明」抽屉里，卡片底部只留一行数字，避免说明把页面撑开。
 
-另有**三麻**：牌谱屋只提供聚合统计（逐局记录要验证码，Mortal 也只收四麻），所以只有**总览**与**段位**两页——对局数、平均顺位、顺位分布、牌效率四页签，以及安定段位与当前段位刻度。左侧「四麻 / 三麻」切换，三麻段位与四麻互相独立。
+另有**三麻**：段位与四麻互相独立。数据来自牌谱屋聚合接口与姊妹站点的对局列表，所以有**总览**、**段位**与**段位分走势**三页——对局数、平均顺位、顺位分布、牌效率四页签、安定段位、当前段位刻度，以及按逐局清单画出的段位分阶梯。Mortal 只收四麻半庄，因此三麻没有 Rating、牌效率评分与复盘。左侧「四麻 / 三麻」切换。
 
 ## 快速开始（不需要真实数据）
 
@@ -49,11 +49,12 @@ python -m majoul sync     # 抓取 → 评分 → 回填 → 出报表 → 对�
 
 `sync` 串起 `crawl → batch → reports → decisions → baseline → dataset → report → audit`；中断后重跑同一条命令就能续上。只想补评分、不重新抓取，加 `--no-crawl`。换人跑不用改 `.env`：`python -m majoul sync --player-id <ID> --modes 9`。各步细节与排错见 [docs/runbook.md](docs/runbook.md)。
 
-三麻另跑一条，只抓聚合、不跑评分：
+三麻另跑两条，先抓逐局清单再生成数据集：
 
 ```bash
-python -m majoul three --player-id <ID>              # → web/data/dataset-3p-<ID>.json
-python -m majoul datasets                            # 重建索引，页面上出现「四麻 / 三麻」切换
+python -m majoul crawl --player-id <ID> --modes 22,24   # 三麻金南 / 玉南逐局清单
+python -m majoul three --player-id <ID>                 # → web/data/dataset-3p-<ID>.json
+python -m majoul datasets                               # 重建索引，页面上出现「四麻 / 三麻」切换
 ```
 
 ## 多份数据集
@@ -63,7 +64,7 @@ python -m majoul datasets                            # 重建索引，页面上�
 ## 限制
 
 - 四麻与三麻的**南场**；牌谱屋本身不收银/铜之间的对局，低段位抓不到数据
-- 三麻只有聚合数据：逐局记录要验证码，因此没有 pt 走势、对局列表、复盘与诊断
+- 三麻没有 Mortal 评分：mjai 只收四麻半庄，所以没有 Rating、牌效率评分与逐手复盘
 - **仓库不含任何对局数据**：`data/`、`web/data/*.json` 都在 `.gitignore` 里，clone 下来是空的
 - 抓取与跑评分都要用自己的凭据；评分约 ¥0.03/局（500 局约 ¥15）
 - 并发默认 2 路、上限 4 路。mjai 是公益服务，多开只对自己快一点，代价是别人排队

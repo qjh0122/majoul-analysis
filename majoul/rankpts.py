@@ -137,10 +137,11 @@ def starting_point(major: int, minor: int) -> int:
     return max_point(major, minor) / 2
 
 
-def penalty_point(major: int, minor: int) -> int:
+def penalty_point(major: int, minor: int, variant: str = "4p") -> int:
     if major >= 6:
         return 0
-    return PENALTY[level_index(major, minor)]
+    table = VARIANTS.get(variant, VARIANTS["4p"])["penalty"]
+    return table[level_index(major, minor)]
 
 
 def dan_label(dan: str) -> str:
@@ -151,21 +152,35 @@ def dan_label(dan: str) -> str:
     return f"{LEVEL_NAMES[major - 1]}{minor}"
 
 
-def delta_point(game: dict, major: int, minor: int, *, trim: bool = True, include_penalty: bool = True) -> int | float:
-    """单局 pt。rank 用 1-based；room 不在表内时返回 0。"""
+def delta_point(
+    game: dict,
+    major: int,
+    minor: int,
+    *,
+    trim: bool = True,
+    include_penalty: bool = True,
+    variant: str = "4p",
+) -> int | float:
+    """单局 pt。rank 用 1-based；room 不在表内时返回 0。
+
+    四麻与三麻共用这条公式，只换 ``VARIANTS`` 里那套常量：顺位档数、房间加算、
+    罚分表都不同，罚分同样扣在最后一位（三麻是三位，不是四位）。
+    """
+    cfg = VARIANTS.get(variant, VARIANTS["4p"])
+    seats = cfg["seats"]
     room = game.get("room")
     rank = game.get("rank")
     score = game.get("scoreDelta")
-    if room not in MODE_DELTA or rank not in (1, 2, 3, 4) or score is None:
+    if room not in cfg["mode"] or rank not in range(1, seats + 1) or score is None:
         return 0
-    value = (score / 1000) + RANK_DELTA[rank - 1] + MODE_DELTA[room][rank - 1]
+    value = (score / 1000) + cfg["rank"][rank - 1] + cfg["mode"][room][rank - 1]
     result = math.ceil(value) if trim else value
-    if rank == 4 and include_penalty:
-        result -= penalty_point(major, minor)
+    if rank == seats and include_penalty:
+        result -= penalty_point(major, minor, variant)
     return result
 
 
-def build_segments(games: list[dict]) -> list[dict]:
+def build_segments(games: list[dict], variant: str = "4p") -> list[dict]:
     """按「连续相同的段位」切段，段内逐局累积 pt。
 
     只按段位切、不按房间切：同一段位里偶尔串一局别的房间（如圣1 里夹了一局王座间）
@@ -208,7 +223,7 @@ def build_segments(games: list[dict]) -> list[dict]:
                 "_rooms": {},
             }
         current["_rooms"][game["room"]] = current["_rooms"].get(game["room"], 0) + 1
-        point = current["points"][-1] + delta_point(game, major, minor)
+        point = current["points"][-1] + delta_point(game, major, minor, variant=variant)
         current["points"].append(point)
         current["dates"].append(game["startTime"][:10])
         current["uuids"].append(game.get("uuid"))
@@ -512,14 +527,14 @@ def stable_level(games: list[dict], room: str | None = None) -> dict | None:
     }
 
 
-def game_scores(games: list[dict]) -> dict[str, float]:
+def game_scores(games: list[dict], variant: str = "4p") -> dict[str, float]:
     """每局打完时的段内分，供前端按筛选条件直接连点。
 
     不在这里回填到 games：``dataset.build`` 的 sourceHash 是对 games 序列化算的，
     一旦这个函数修改入参，同一份数据调用两次会得到不同的 hash。
     """
     out: dict[str, float] = {}
-    for seg in build_segments(games):
+    for seg in build_segments(games, variant):
         for uuid, score in zip(seg["uuids"][1:], seg["points"][1:]):
             if uuid:
                 out[uuid] = score

@@ -29,6 +29,20 @@ from .browser import close_quietly, make_driver
 from .config import Settings
 
 PLAYER_URL = "https://amae-koromo.sapk.ch/player/{player_id}/{mode}"
+# 三麻在姊妹站点：主站会把 21–26 这些模式码重定向到四麻，必须换域名才看得到三麻列表
+THREE_PLAYER_URL = "https://ikeda.sapk.ch/player/{player_id}/{mode}"
+
+# 模式码 → 人数版本。牌谱屋南场四麻 9/12/16、三麻 22/24/26；东场是 8/11/15 与 21/23/25。
+THREE_MODES = frozenset({"21", "22", "23", "24", "25", "26"})
+
+
+def variant_of_mode(mode: str) -> str:
+    return "3p" if str(mode) in THREE_MODES else "4p"
+
+
+def player_url(mode: str, player_id: int) -> str:
+    template = THREE_PLAYER_URL if variant_of_mode(mode) == "3p" else PLAYER_URL
+    return template.format(player_id=player_id, mode=mode)
 
 # 站点用缩写表示房间，映射到完整名，报表层再翻成中文
 ROOM_NAMES = {
@@ -195,8 +209,8 @@ def _collect_pass(driver: webdriver.Edge, player: str, start_y: int = 0) -> dict
 
 
 def scrape_mode(driver: webdriver.Edge, settings: Settings, mode: str, timeout: int) -> dict[str, dict]:
-    """抓一个模式的全部对局。"""
-    url = PLAYER_URL.format(player_id=settings.require_player(), mode=mode)
+    """抓一个模式的全部对局。模式码决定用主站还是三麻站。"""
+    url = player_url(mode, settings.require_player())
     label = f"{mode}"
     print(f"\n打开 {label}：{url}", flush=True)
     driver.get(url)
@@ -249,7 +263,7 @@ def dump_cells(driver: webdriver.Edge, settings: Settings, mode: str, limit: int
     站点表格的列序没有文档，改动又悄无声息；与其猜「第 3 列是段位还是段位点」，
     不如把原文打出来对一次。只读操作，不改变抓取逻辑。
     """
-    url = PLAYER_URL.format(player_id=settings.require_player(), mode=mode)
+    url = player_url(mode, settings.require_player())
     driver.get(url)
     wait_for_table(driver, 90)
     time.sleep(2)
@@ -290,24 +304,33 @@ def run(
     timeout: int = 90,
     profile: str = "crawl",
 ) -> int:
-    """抓取入口：逐个模式抓，最后合并落盘。"""
+    """抓取入口：按人数版本分组抓，各写各的清单。"""
     player_id = settings.require_player()
     targets = list(modes or settings.modes)
+    four = [m for m in targets if variant_of_mode(m) == "4p"]
+    three = [m for m in targets if variant_of_mode(m) == "3p"]
     print(
         f"玩家 {settings.player_name}（牌谱屋 ID {player_id}）"
         f"  模式 {','.join(targets)}",
         flush=True,
     )
 
-    all_records: dict[str, dict] = {}
+    total = 0
     driver = make_driver(profile, headless=settings.headless, eager=False)
     try:
-        for mode in targets:
-            all_records.update(scrape_mode(driver, settings, mode, timeout))
+        # 四麻与三麻段位互不相通，清单也分开存：混在一张表里，段位分会被另一套
+        # 罚分表算错，而且「当前段位」到底是哪一个都说不清。
+        for modes_group, path in ((four, settings.paipu_list), (three, settings.paipu_list_3p)):
+            if not modes_group:
+                continue
+            records: dict[str, dict] = {}
+            for mode in modes_group:
+                records.update(scrape_mode(driver, settings, mode, timeout))
+            total += save_records(path, records)
     finally:
         close_quietly(driver)
 
-    return save_records(settings.paipu_list, all_records)
+    return total
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -70,3 +70,67 @@ def test_insufficient_sample_is_reported() -> None:
     """不足门槛时不编数字。三麻的门槛写在 three.py，这里只验证聚合入口的兜底。"""
     out = rankpts.search_stable_agg([0.7, 0.1], [65000, 31000], start_major=4, start_minor=1, room="Jade", variant="3p")
     assert out["insufficient"] is True
+
+
+def test_crawl_routes_three_player_modes_to_ikeda() -> None:
+    """三麻必须换域名：主站会把 21–26 重定向到四麻的 12。"""
+    from majoul import crawl
+
+    assert crawl.variant_of_mode("22") == "3p"
+    assert crawl.variant_of_mode("9") == "4p"
+    assert "ikeda.sapk.ch" in crawl.player_url("24", 1)
+    assert "amae-koromo.sapk.ch" in crawl.player_url("12", 1)
+
+
+def test_load_games_converts_three_player_scores(tmp_path) -> None:
+    """逐局清单 → 与四麻同构的记录：基准点 35000，罚分扣三位。"""
+    from majoul import three
+
+    path = tmp_path / "paipu_list_3p.csv"
+    path.write_text(
+        "uuid,paipu_url,start_time,score,rank,room,dan,opp_dan\n"
+        "u1,http://x/?paipu=u1_a1,2026-12-09 17:48:00,9600,3,Jade,Ms1,7.0\n"
+        "u2,http://x/?paipu=u2_a1,2026-12-09 18:11:00,70200,1,Jade,Ms1,7.0\n",
+        encoding="utf-8",
+    )
+    games = three.load_games(path)
+    by_id = {g["uuid"]: g for g in games}
+
+    assert by_id["u1"]["scoreDelta"] == 9600 - 35000
+    # 实盘核对过：玉南三位 9600 分那一局就是 -205
+    assert by_id["u1"]["pt"] == -205
+    # 玉南一位 70200 分：ceil(35.2 + 15 + 160) = 211
+    assert by_id["u2"]["pt"] == 211
+    # 段内分从豪1 起分 1400 累加
+    assert by_id["u1"]["danStart"] == 1400
+    assert by_id["u1"]["danScore"] == 1400 - 205
+    assert by_id["u2"]["danScore"] == 1400 - 205 + 211
+
+
+def test_tail_alignment_lands_on_aggregate_score() -> None:
+    """末端对齐：形状不变，末点精确等于牌谱屋的聚合值。"""
+    from majoul import three
+
+    segments = [
+        {
+            "dan": "Ms1",
+            "label": "豪1",
+            "startPoint": 1400.0,
+            "points": [1400.0, 1204.0, 1411.0, 1984.0],
+            "endPoint": 1984.0,
+            "games": 3,
+        }
+    ]
+    drift = three._align_tail(segments, 1788)
+    assert drift == -196
+    assert segments[0]["points"][0] == 1400
+    assert segments[0]["endPoint"] == 1788
+    assert segments[0]["points"] == [1400.0, 1138.7, 1280.3, 1788.0]
+
+
+def test_tail_alignment_is_a_noop_when_already_aligned() -> None:
+    from majoul import three
+
+    segments = [{"points": [1400.0, 1788.0], "endPoint": 1788.0, "games": 1}]
+    assert three._align_tail(segments, 1788) == 0.0
+    assert segments[0]["points"] == [1400.0, 1788.0]

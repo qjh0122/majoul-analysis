@@ -37,26 +37,42 @@ python -m majoul sync --player-id <ID> --modes 9 --no-report
 
 剩下唯一需要手动的是发布（链接一发布就覆盖线上，不自动做）。
 
-### 0.1 三麻：只抓聚合
+### 0.1 三麻：先抓逐局清单，再生成数据集
 
 ```bash
-python -m majoul three --player-id <ID>          # → web/data/dataset-3p-<ID>.json
-python -m majoul datasets                        # 重建索引
+python -m majoul crawl --player-id <ID> --modes 22,24   # → paipu_list_3p.csv（浏览器）
+python -m majoul three --player-id <ID>                 # → web/data/dataset-3p-<ID>.json
+python -m majoul datasets                               # 重建索引
 ```
 
-三麻与四麻走的是两套接口（`pl3` / `pl4`），**逐局记录要 CAP 验证码**（429 +
-`x-cap-token-required`），所以只取两个不需要验证码的聚合接口：
+跳过 `crawl` 也能跑，只是没有段位分走势：`three` 会退回到只有聚合与安定段位的版本。
 
-- `player_stats`：局数、段位、段位分、顺位率、各顺位平均终局点
-- `player_extended_stats`：和了率、放铳率等九项，牌谱屋从牌谱算的聚合值
+三麻的数据来自两处，各有分工：
 
-因此三麻**没有** pt 走势、对局列表、复盘、诊断；页面上保留「总览」与「段位」
-两页，导航里其余按钮直接裁掉，不留点进去只有空态的入口。
+- **聚合**：`pl3` 接口的 `player_stats` 与 `player_extended_stats`，免验证码。给局数、
+  段位分、顺位率、各顺位平均终局点、和了率放铳率等九项。
+- **逐局**：姊妹站点 `ikeda.sapk.ch` 的对局列表，走浏览器读已渲染的行。
+  `pl3/player_records` 这条接口要 CAP 令牌（429 + `x-cap-token-required`），但页面自己
+  会去 `/cap/.../redeem` 兑换令牌再把列表渲染出来——和四麻同一条路。**必须换域名**：
+  主站 `amae-koromo.sapk.ch` 会把 21–26 这些模式码重定向到四麻的 12，看到的就不是三麻了。
+
+有了逐局清单，三麻就有「总览」「段位」**和段位分走势**三块。仍然没有的是复盘与诊断：
+Mortal 只收四麻半庄，三麻没有 Rating、牌效率与逐手复盘。「总览」与「段位」之外的
+四个四麻视图在导航里直接裁掉，不留点进去只有空态的入口。
+
+抓取顺序：先 `crawl --modes 22,24` 落一份 `paipu_list_3p.csv`，再 `three` 生成数据集。
+清单缺失时 `three` 仍能出聚合与安定段位，只是没有走势——`capabilities` 里不含 `trend`，
+页面显示的是「还没有三麻逐局清单」而不是一张空图。
+
+**末端对齐**：逐局 pt 是按公式反推的，个别局会差几分。生成时把最后一段的末端对齐到
+牌谱屋的聚合段位分，残差按段内局数匀摊（每局几分），保证走势图末端和同一页「当前段位
+刻度」上的数字一致。终端会打印这次摊了多少。
 
 「段位」页不是空壳：`player_stats` 带 `rank_rates` 与 `rank_avg_score`，安定段位
 走的是和四麻同一条逐级搜索（`rankpts.search_stable_agg`，`variant="3p"`），
 只换一套常量——基准点 35000、顺位差 `[15, 0, −15]`、房间加算只加一位、
 罚分 `PENALTY_3` 更重。算出的结果与四麻不可比：三麻段位是独立体系。
+走势图与四麻共用 `build_segments`，只把 variant 换成 `3p`。
 
 一个玩家可能同时有三金南与三玉南的记录（段位分各自独立），数据集里按房间存
 多份聚合，页面上用房间 chips 切换，没有「全部」这一档——混在一起就没有段位分可读。
@@ -219,7 +235,7 @@ python -m majoul datasets --web-dir build/readme-web
 ## 七、已知限制
 
 - **只收录金之间及以上**：牌谱屋不收银/铜之间的对局，低段位抓不到数据。
-- **三麻没有 Mortal 评分**：mjai 只收四麻半庄。三麻页面只提供聚合总览与段位，没有 pt 走势、对局列表、复盘与诊断。
+- **三麻没有 Mortal 评分**：mjai 只收四麻半庄。三麻有总览、段位与段位分走势（逐局清单来自姊妹站点），但没有 Rating、牌效率与逐手复盘。
 - **评分不跨模型版本比较**：rating 的量纲由 Q 值偏差缩放得到，没有跨版本校准。
 - **判定在服务端**：验证码（现为 Cloudflare Turnstile，2026-12 前是 hCaptcha）由 mjai 服务端校验，绕不过去；免费的全自动路径实测不存在（直连提交 403、纯等待不放行、无自动化标记的独立浏览器也不放行）。要么代解，要么 `--manual` 人工点。
 

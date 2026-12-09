@@ -347,11 +347,19 @@
         <div class="card">
           <div class="card-head">
             <h2>当前段位刻度</h2>
-            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻段位与四麻<b>互相独立</b>，各自一套段位分。起始分是满点的一半，跌破 0 掉回上一小段。这里只有当前刻度——三麻没有逐局记录，画不出段位分走势。</span></span></span>
+            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻段位与四麻<b>互相独立</b>，各自一套段位分。起始分是满点的一半，跌破 0 掉回上一小段。这里显示牌谱屋对<b>当前房间</b>的聚合值，即该房间最后一局时的段位分；金南与玉南打的是同一条段位阶梯，跨房间的连续走势以下方走势图为准。</span></span></span>
           </div>
           <div class="seg-scale" id="threeSegScale"></div>
           <p class="note" id="threeSegNote"></p>
         </div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>段位分走势</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位分走势的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻没有 Mortal 评分，但有逐局清单。每局 pt 由终局点数（基准 35000）与顺位按公开公式反推，按<b>连续相同的段位</b>切段后从起始分累加。末端与牌谱屋聚合值对齐，残差按段内局数匀摊（每局几分），所以最后一局的分与「当前段位刻度」一致。金南与玉南共用同一条段位阶梯。</span></span> <span id="threeRankHint"></span></span>
+        </div>
+        <div class="chart chart-tall" id="threeRankPoints"></div>
+        <p class="note" id="threeRankNote"></p>
       </div>
     </section>
   </main>
@@ -405,7 +413,7 @@
       <h3>数据来源</h3>
       <p>对局清单来自牌谱屋（仅收录金之间及以上），评分来自 Mortal 4.1b，牌效率与座位核对来自 Mortal 报告 JSON。段位与同桌段位从牌谱屋 Player 列的四家合并文字中按顺序提取；同桌强度只入库不出图——实测每高一星顺位仅 +0.06，小于滚动均位 95% 置信带宽。未分析的对局元数据仍然计入顺位统计，但不参与评分相关图表。「点数收支」是该局终局点数相对 25000 起手的差值，仅供单局参考——段位战结算只看顺位，点数不结转，因此不做任何跨局累加。</p>
       <h3>三麻</h3>
-      <p>三麻是<b>另一套数据集</b>，段位与四麻互相独立，不能混算。数据来自牌谱屋 <code>pl3</code> 的两个聚合接口：逐局记录要 CAP 验证码，所以只有总览与段位两页，没有 pt 走势、对局列表、复盘与诊断。牌效率来自 <code>player_extended_stats</code>，是牌谱屋从牌谱算的聚合值，不是 Mortal，口径与四麻不同，不要横向比较。pt 换一套表：基准点 35000、顺位差 <code>[15, 0, −15]</code>、房间加算只加一位、罚分比四麻更重。安定段位走与四麻同一条逐级搜索，结果同样不可与四麻比较。</p>
+      <p>三麻是<b>另一套数据集</b>，段位与四麻互相独立，不能混算。数据来自两处：牌谱屋 <code>pl3</code> 的聚合接口给局数、顺位率与段位分；姊妹站点 <code>ikeda</code> 的对局列表给逐局记录（接口要 CAP 令牌，但页面会自己兑换后渲染，走浏览器读取，和四麻同一条路）。所以有<b>总览、段位与段位分走势</b>；仍然没有复盘与诊断——Mortal 只收四麻半庄，三麻没有 Rating 与逐手牌效率。牌效率来自 <code>player_extended_stats</code>，是牌谱屋从牌谱算的聚合值，口径与四麻不同，不要横向比较。pt 换一套表：基准点 35000、顺位差 <code>[15, 0, −15]</code>、房间加算只加一位、罚分比四麻更重。安定段位与走势走与四麻同一套逐级搜索与切段，结果同样不可与四麻比较。</p>
     </div>
   </div>
 </div>
