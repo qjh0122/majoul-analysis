@@ -4,36 +4,59 @@
  * 这里只做编排，具体渲染都在 charts.js / views.js。
  */
 
-import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
+import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeSegments, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
 import { renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderThreeRankChart, renderTrend } from "./charts.js";
 import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable, renderThree, renderThreeRank } from "./views.js";
+
+// 三麻的逐局反推与牌谱屋聚合会差几百分（个别局的顺位/点数读取有偏差，逐局累积），
+// 后端生成数据集时按房间把残差摊到末段各局，使末点精确等于聚合值。前端按筛选
+// 重算阶梯后要做同一件事，否则「当前段位刻度」会比牌谱屋高出一截。
+function alignTail(segments, target) {
+  if (!segments.length || target == null) return 0;
+  const last = segments[segments.length - 1];
+  const drift = target - last.endPoint;
+  const n = last.points.length - 1;
+  if (!drift || n <= 0) return 0;
+  const step = drift / n;
+  last.points = last.points.map((p, i) => (i === 0 ? p : p + step * i));
+  last.endPoint = target;
+  return drift;
+}
 
 export function renderAll() {
   const rows = applyFilters();
   // 三麻没有逐局记录（牌谱屋的 records 接口要验证码），所有按局统计的卡片都不成立，
   // 只渲染聚合总览，其余视图在导航里就不出现
   if (state.variant === "3p") {
-    // 三麻能算的三块：总览（聚合 KPI + 牌效率 + 顺位分布）、段位（安定段位 + 刻度）、
-    // 段位分走势（逐局清单切段，后台算好，前端不再重算）。
+    // 三麻的逐局清单现在有了（crawl 从姊妹站点抓），所以走势与四麻走同一条路：
+    // 筛选后重算阶梯，房间、时间一变，曲线与刻度一起变。之前传的是后端预计算的
+    // 全房间阶梯，选了「三金南」而走势仍画 154 局，刻度又取该房间聚合值，同页三个数。
     const room = state.filters.room;
-    const segments = state.dataset?.rankPoints?.segments || [];
+    const rows = applyFilters();
+    const segments = computeSegments(rows);
+    // 末点对齐到牌谱屋对该房间的聚合值；没有聚合（或没有逐局）时不动
+    alignTail(segments, state.dataset?.rooms?.[room]?.level?.score);
     // 页头徽标是四麻的口径（已分析/剔除），三麻不适用；留着上一次的 513 局
     // 会让人以为三麻有 513 局，所以这里改写成本数据集的口径
-    const total = state.dataset?.stats?.total ?? 0;
     const played = state.dataset?.stats?.played ?? 0;
+    const total = state.dataset?.stats?.total ?? 0;
     const badge = document.getElementById("sampleBadge");
     if (badge) {
-      badge.innerHTML = `样本 <b>${total}</b> 局` + (played ? ` · 逐局清单 <b>${played}</b> 局` : " · 聚合统计");
+      // 没有逐局清单的三麻数据集（例如别人的）只能按聚合报，不能写「样本 0 局」
+      badge.innerHTML = played
+        ? `样本 <b>${rows.length}</b> 局 · 逐局清单 <b>${played}</b> 局`
+        : `样本 <b>${total}</b> 局 · 聚合统计`;
     }
     renderThree(state.dataset, room);
-    renderThreeRank(state.dataset, room);
+    renderThreeRank(state.dataset, room, segments);
     renderThreeRankChart(state.dataset, room);
+    // 传对齐后的 segments 而不是 rows：renderRankPoints 拿到 rows 会自己再算一遍，
+    // 把末点对齐覆盖掉，刻度 1788 与曲线末端 1984 又会分叉
     renderRankPoints([], {
       segments,
       ids: { chart: "threeRankPoints", hint: "threeRankHint", note: "threeRankNote" },
-      hintText: segments.length ? `${segments.length} 个小段 · 菱形=段起点，红虚线=升段线` : "",
-      emptyNote: segments.length
-        ? ""
+      emptyNote: played
+        ? "当前筛选下没有可画的对局。"
         : "还没有三麻逐局清单：先跑 python -m majoul crawl --modes 22,24，再跑 majoul three。",
     });
     return;
@@ -102,6 +125,16 @@ function applyNavForVariant() {
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.hidden = three && !allowed.includes(b.dataset.view);
   });
+  // 三麻只有房间维度的筛选是真的：时间/位次/Rating 都要逐局评分或逐局时间序列，
+  // 而总览与刻度用的是聚合值，留着这几个控件只会点下去页面不动。
+  // 用 style.display 而不是 hidden：这些控件的类里有 display:flex，作者样式会盖掉 [hidden]。
+  ["timeFilter", "rankFilter", "ratingFilter"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = three ? "none" : "";
+  });
+  const onlyWrap = document.getElementById("onlyAnalyzed")?.closest(".switch");
+  if (onlyWrap) onlyWrap.style.display = three ? "none" : "";
+
   const keep = three && !allowed.includes(state.view) ? "overview" : state.view;
   switchView(keep);
 }

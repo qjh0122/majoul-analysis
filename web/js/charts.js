@@ -1228,11 +1228,11 @@ export function renderRankPoints(rows, opts = {}) {
   if (note) {
     // 各段起/满点为何不同、菱形为何是「那一刻的分数」都在标题的 ? 里；这里只留唯一一处会误读的点
     const total = segments.reduce((a, s) => a + s.games, 0);
+    // 只有一段时没有「段间断开」，这句会让人去找一个不存在的断口
     note.textContent =
-      `${total} 局 · ${segments.length} 段 · ` +
-      (drops.length ? `${drops.length} 次掉段 · ` : "") +
-      // 升段和掉段都让分数回到新段起点，断口本身不表示方向，方向看 ▼
-      `段间断开=分数回到新段起点`;
+      `${total} 局 · ${segments.length} 段` +
+      (drops.length ? ` · ${drops.length} 次掉段` : "") +
+      (segments.length > 1 ? " · 段间断开=分数回到新段起点" : "");
   }
 }
 

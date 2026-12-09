@@ -1183,11 +1183,13 @@ export function renderThree(data, room) {
   }
 }
 
-export function renderThreeRank(data, room) {
+export function renderThreeRank(data, room, segments = []) {
   const t = threeRoomOf(data, room);
   const host = document.getElementById("threeStableCard");
   if (!host || !t) return;
   const lv = t.level || {};
+  // 刻度卡与安定段位是两件事：样本不足只影响安定段位，刻度照样要有。
+  renderThreeScale(t, room, segments);
   const stable = t.stable || null;
   const roomLabel = t.roomLabel || "";
 
@@ -1228,40 +1230,54 @@ export function renderThreeRank(data, room) {
       `${stable.games} 局 ${roomLabel} · 逐级搜索（杰金 / 豪玉 / 圣玉 / 魂王座），顺位率沿用本房间` +
       (stable.gamesToKonten ? ` · 到魂天约 ${stable.gamesToKonten} 局` : "");
   }
+}
 
-  // 段位刻度：三麻没有逐局，只有牌谱屋给的一个当前分
+// 段位刻度：优先用「筛选后重算的阶梯末段」，没有逐局清单时退回牌谱屋的聚合值。
+// 两者只在一种情况下不同：牌谱屋按房间分开统计，而段位分是账号唯一的一套；
+// 同页出现两个分（刻度 2247、走势末点 1788）就是从这里来的。
+function renderThreeScale(t, room, segments) {
   const scale = document.getElementById("threeSegScale");
   const segNote = document.getElementById("threeSegNote");
-  const max = lv.max || 0;
-  const score = lv.score || 0;
-  if (scale) {
-    const start = Math.round(max / 2);
-    const pct = max ? Math.max(0, Math.min(100, (score / max) * 100)) : 0;
-    const startPct = max ? (start / max) * 100 : 0;
-    scale.innerHTML = `
-      <div class="seg-head">
-        <div class="seg-dan">${lv.label || "-"}</div>
-        <div class="seg-room">${roomLabel} · ${t.count} 局</div>
-      </div>
-      <div class="seg-current">${score} <small>段内分</small></div>
-      <div class="seg-track">
-        <div class="seg-fill" style="width:${pct}%"></div>
-        <div class="seg-tick seg-tick-start" style="left:${startPct}%" title="本段起点"></div>
-        <div class="seg-now" style="left:${pct}%" title="当前 ${score}"></div>
-      </div>
-      <div class="seg-labels">
-        <span>0 <em>掉段线</em></span>
-        <span style="left:${startPct}%">${start} <em>本段起点</em></span>
-        <span style="right:0">${max} <em>升段线</em></span>
-      </div>
-      <div class="seg-dists">
-        <div><span>距升段</span><b>${max > score ? "还差 " + (max - score) : "已达升段线"}</b></div>
-        <div><span>距本段起点</span><b class="${score < start ? "neg" : "pos"}">${
-          score < start ? "低 " + (start - score) : "高 " + (score - start)
-        }</b></div>
-        <div><span>距掉段</span><b class="${score < start ? "neg" : ""}">${score}</b></div>
-      </div>
-    `;
+  if (!scale) return;
+  const lv = t?.level || {};
+  const roomLabel = t?.roomLabel || "";
+  const last = segments.length ? segments[segments.length - 1] : null;
+  const label = last?.label || lv.label || "-";
+  const max = Math.round(last?.maxPoint ?? lv.max ?? 0);
+  const score = Math.round(last?.endPoint ?? lv.score ?? 0);
+  const start = Math.round(last?.segStart ?? max / 2);
+  const games = last?.games ?? t?.count ?? 0;
+  // 副标题要的是「当前筛选下多少局」，不是末段几局：豪1 只有 2 局时写「2 局」会误导
+  const shown = segments.length ? segments.reduce((a, s) => a + (s.games || 0), 0) : games;
+  const pct = max ? Math.max(0, Math.min(100, (score / max) * 100)) : 0;
+  const startPct = max ? Math.max(0, Math.min(100, (start / max) * 100)) : 0;
+
+  scale.innerHTML = `
+    <div class="seg-head">
+      <div class="seg-dan">${label}</div>
+      <div class="seg-room">${roomLabel} · ${shown} 局</div>
+    </div>
+    <div class="seg-current">${score} <small>段内分</small></div>
+    <div class="seg-track">
+      <div class="seg-fill" style="width:${pct}%"></div>
+      <div class="seg-tick seg-tick-start" style="left:${startPct}%" title="本段起点"></div>
+      <div class="seg-now" style="left:${pct}%" title="当前 ${score}"></div>
+    </div>
+    <div class="seg-labels">
+      <span>0 <em>掉段线</em></span>
+      <span style="left:${startPct}%">${start} <em>本段起点</em></span>
+      <span style="right:0">${max} <em>升段线</em></span>
+    </div>
+    <div class="seg-dists">
+      <div><span>距升段</span><b>${max > score ? "还差 " + (max - score) : "已达升段线"}</b></div>
+      <div><span>距本段起点</span><b class="${score < start ? "neg" : "pos"}">${
+        score < start ? "低 " + (start - score) : "高 " + (score - start)
+      }</b></div>
+      <div><span>距掉段</span><b class="${score < start ? "neg" : ""}">${score}</b></div>
+    </div>
+  `;
+  if (segNote) {
+    segNote.textContent =
+      `${roomLabel} · 当前 ${label} ${score}/${max}` + (last ? " · 按逐局清单推算" : " · 牌谱屋聚合值");
   }
-  if (segNote) segNote.textContent = `${roomLabel} · 当前 ${lv.label || "-"} ${score}/${max}`;
 }

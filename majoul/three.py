@@ -41,6 +41,7 @@ import requests
 
 from .config import WEB_DIR
 from .rankpts import (
+    DAN_MAJOR,
     LEVEL_NAMES,
     MAX_POINTS,
     VARIANTS,
@@ -320,7 +321,9 @@ def build(
     data = {
         "variant": "3p",
         "player": {"name": nickname or str(player_id), "sapkId": player_id},
-        "games": [],
+        # 逐局清单随数据集一起发：前端按房间筛选后要重算阶梯，
+        # 否则选了「三金南」而走势仍画全部房间，刻度与曲线会给出两个分。
+        "games": games,
         "stats": {
             "total": total,
             "analyzed": 0,
@@ -336,6 +339,8 @@ def build(
                 "penalty": PENALTY_3,
                 "maxPoints": MAX_POINTS,
                 "levelNames": LEVEL_NAMES,
+                # 前端按筛选重算阶梯时要 *Ex3 → 杰3 的映射，缺了会在 danLabel 里抛错
+                "danMajor": DAN_MAJOR,
                 "kontenDelta": KONTEN_DELTA_3,
                 "basePoint": BASE_POINT_3,
                 "variant": "3p",
