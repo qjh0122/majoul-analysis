@@ -108,7 +108,10 @@ def test_load_games_converts_three_player_scores(tmp_path) -> None:
 
 
 def test_tail_alignment_lands_on_aggregate_score() -> None:
-    """末端对齐：形状不变，末点精确等于牌谱屋的聚合值。"""
+    """末端对齐：形状不变，末点精确等于牌谱屋的聚合值。
+
+    用例是构造出来的：豪1 起跑 1400，四局走成 1200 / 1420 / 1900，聚合给 1800。
+    """
     from majoul import three
 
     segments = [
@@ -116,21 +119,22 @@ def test_tail_alignment_lands_on_aggregate_score() -> None:
             "dan": "Ms1",
             "label": "豪1",
             "startPoint": 1400.0,
-            "points": [1400.0, 1204.0, 1411.0, 1984.0],
-            "endPoint": 1984.0,
+            "points": [1400.0, 1200.0, 1420.0, 1900.0],
+            "endPoint": 1900.0,
             "games": 3,
         }
     ]
-    drift = three._align_tail(segments, 1788)
-    assert drift == -196
+    drift = three._align_tail(segments, 1800)
+    assert drift == -100
     assert segments[0]["points"][0] == 1400
-    assert segments[0]["endPoint"] == 1788
-    assert segments[0]["points"] == [1400.0, 1138.7, 1280.3, 1788.0]
+    assert segments[0]["endPoint"] == 1800
+    # 残差 -100 按 3 局匀摊，每局 -33.3
+    assert segments[0]["points"] == [1400.0, 1166.7, 1353.3, 1800.0]
 
 
 def test_tail_alignment_is_a_noop_when_already_aligned() -> None:
     from majoul import three
 
-    segments = [{"points": [1400.0, 1788.0], "endPoint": 1788.0, "games": 1}]
-    assert three._align_tail(segments, 1788) == 0.0
-    assert segments[0]["points"] == [1400.0, 1788.0]
+    segments = [{"points": [1400.0, 1800.0], "endPoint": 1800.0, "games": 1}]
+    assert three._align_tail(segments, 1800) == 0.0
+    assert segments[0]["points"] == [1400.0, 1800.0]

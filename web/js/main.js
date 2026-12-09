@@ -30,7 +30,7 @@ export function renderAll() {
   if (state.variant === "3p") {
     // 三麻的逐局清单现在有了（crawl 从姊妹站点抓），所以走势与四麻走同一条路：
     // 筛选后重算阶梯，房间、时间一变，曲线与刻度一起变。之前传的是后端预计算的
-    // 全房间阶梯，选了「三金南」而走势仍画 154 局，刻度又取该房间聚合值，同页三个数。
+    // 全房间阶梯，选了单个房间而走势仍画全部对局，刻度又取该房间聚合值，同页三个数。
     const room = state.filters.room;
     const rows = applyFilters();
     const segments = computeSegments(rows);
@@ -44,8 +44,8 @@ export function renderAll() {
       segments,
       state.dataset?.rooms?.[room || lastRoom]?.level?.score
     );
-    // 页头徽标是四麻的口径（已分析/剔除），三麻不适用；留着上一次的 513 局
-    // 会让人以为三麻有 513 局，所以这里改写成本数据集的口径
+    // 页头徽标是四麻的口径（已分析/剔除），三麻不适用；留着上一份数据集的数字
+    // 会让人以为三麻也有那么多局，所以这里改写成本数据集的口径
     const played = state.dataset?.stats?.played ?? 0;
     const total = state.dataset?.stats?.total ?? 0;
     const badge = document.getElementById("sampleBadge");
@@ -59,7 +59,7 @@ export function renderAll() {
     renderThreeRank(state.dataset, room, segments);
     renderThreeRankChart(state.dataset, room, all);
     // 传对齐后的 segments 而不是 rows：renderRankPoints 拿到 rows 会自己再算一遍，
-    // 把末点对齐覆盖掉，刻度 1788 与曲线末端 1984 又会分叉
+    // 把末点对齐覆盖掉，刻度与曲线末端又会分叉
     renderRankPoints([], {
       segments,
       ids: { chart: "threeRankPoints", hint: "threeRankHint", note: "threeRankNote" },

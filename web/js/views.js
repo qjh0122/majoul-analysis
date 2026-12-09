@@ -807,7 +807,7 @@ export function renderStableLevel(rows) {
     [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || state.dataset?.rankPoints?.mainRoom;
 
   // 房间最终由段位决定：豪/圣只能打玉之间，杰只能打金之间。只看局数会在
-  // 「补抓了几局玉之间、段位已升到豪1」之后，拿金之间 75 局去算豪1——
+  // 「补抓了几局玉之间、段位已升到豪1」之后，拿金之间那批局去算豪1——
   // 金之间根本打不到豪1，结果会冒出「魂+」这种不可能的值。
   const latestRow = [...rows]
     .filter((g) => g.dan)
@@ -1331,7 +1331,7 @@ export function renderThreeRank(data, room, segments = []) {
 
 // 段位刻度：优先用「筛选后重算的阶梯末段」，没有逐局清单时退回牌谱屋的聚合值。
 // 两者只在一种情况下不同：牌谱屋按房间分开统计，而段位分是账号唯一的一套；
-// 同页出现两个分（刻度 2247、走势末点 1788）就是从这里来的。
+// 同页出现两个分数（刻度取聚合值、走势取逐局推算）就是从这里来的。
 function renderThreeScale(t, room, segments) {
   const scale = document.getElementById("threeSegScale");
   const segNote = document.getElementById("threeSegNote");
