@@ -89,24 +89,41 @@ def test_missing_data_dir_is_not_an_error(tmp_path):
     assert datasets.write(tmp_path) is None
 
 
-def test_primary_marks_dataset_json_regardless_of_order(tmp_path):
-    """默认要打开 dataset.json。索引按最近对局排序，但排序不等于默认。"""
+def test_primary_falls_back_to_dataset_json(tmp_path):
+    """没有 default.json 时，默认仍是 dataset.json。索引按最近对局排序，但排序不等于默认。"""
     _write_dataset(tmp_path / "data" / "dataset.json", name="本人", last="2026-01-01T00:00:00")
     _write_dataset(tmp_path / "data" / "dataset-乙.json", name="朋友", last="2026-06-01T00:00:00")
-    items = datasets.scan(tmp_path)
+    datasets.write(tmp_path)
+    items = json.loads((tmp_path / "data" / "index.json").read_text(encoding="utf-8"))["datasets"]
     assert [d["name"] for d in items] == ["朋友", "本人"]
     assert [d["primary"] for d in items] == [False, True]
 
 
+def test_primary_follows_default_json(tmp_path):
+    """主号换了只改 web/data/default.json，不改代码：换号是配置，不是发版。"""
+    _write_dataset(tmp_path / "data" / "dataset.json", name="旧主号", last="2026-01-01T00:00:00")
+    _write_dataset(tmp_path / "data" / "dataset-新.json", name="新主号", last="2026-06-01T00:00:00")
+    (tmp_path / "data" / "default.json").write_text('{"4p": "dataset-新.json"}', encoding="utf-8")
+
+    datasets.write(tmp_path)
+    items = json.loads((tmp_path / "data" / "index.json").read_text(encoding="utf-8"))["datasets"]
+    prim = {d["name"]: d["primary"] for d in items}
+    assert prim == {"新主号": True, "旧主号": False}
+
+
 def test_default_selection_prefers_primary_over_order(tmp_path):
     """首屏默认必须是主数据集：索引按最近对局排序，但不该由排序决定默认。"""
-    root = Path(__file__).resolve().parent.parent / "web" / "js" / "main.js"
-    src = root.read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parent.parent
+    src = (root / "web" / "js" / "main.js").read_text(encoding="utf-8")
     # 先按 variant 收窄，再在候选里找 primary：三麻与四麻各有各的主数据集
-    assert "candidates.find((d) => d.primary)?.file" in src
-    assert 'path.name in ("dataset.json", "dataset-3p.json")' in (
-        Path(__file__).resolve().parent.parent / "majoul" / "datasets.py"
-    ).read_text(encoding="utf-8")
+    assert "primary?.file" in src
+    # 主号换过时，浏览器记住的旧数据集要作废，否则改了配置仍一直打开旧主号
+    assert "PRIMARY_KEY" in src
+
+    py = (root / "majoul" / "datasets.py").read_text(encoding="utf-8")
+    assert 'DEFAULT_NAME = "default.json"' in py
+    # 主号的文件名在本地配置里，不写进代码——否则牌谱屋 ID 会进公开仓库
+    assert 'path.name in ("dataset.json", "dataset-3p.json")' not in py
 
 
 def test_picker_has_a_mobile_entry_point(tmp_path):

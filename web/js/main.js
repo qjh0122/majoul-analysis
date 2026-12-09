@@ -6,7 +6,7 @@
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeSegments, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
 import { renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderThreeRankChart, renderTrend } from "./charts.js";
-import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable, renderThree, renderThreeRank } from "./views.js";
+import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable, renderThree, renderThreeRank, threeRoomOf } from "./views.js";
 
 // 三麻的逐局反推与牌谱屋聚合会差几百分（个别局的顺位/点数读取有偏差，逐局累积），
 // 后端生成数据集时按房间把残差摊到末段各局，使末点精确等于聚合值。前端按筛选
@@ -34,8 +34,16 @@ export function renderAll() {
     const room = state.filters.room;
     const rows = applyFilters();
     const segments = computeSegments(rows);
-    // 末点对齐到牌谱屋对该房间的聚合值；没有聚合（或没有逐局）时不动
-    alignTail(segments, state.dataset?.rooms?.[room]?.level?.score);
+    const all = threeRoomOf(state.dataset, room);
+    // 末点对齐到牌谱屋的聚合值：选房间时用该房间的；「全部」用最近一局所在房间的
+    // （段位分是账号唯一一套，最后一局在哪个房间，那个房间的聚合值就是当前分）
+    const lastRoom = rows.length
+      ? [...rows].sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0].room
+      : null;
+    alignTail(
+      segments,
+      state.dataset?.rooms?.[room || lastRoom]?.level?.score
+    );
     // 页头徽标是四麻的口径（已分析/剔除），三麻不适用；留着上一次的 513 局
     // 会让人以为三麻有 513 局，所以这里改写成本数据集的口径
     const played = state.dataset?.stats?.played ?? 0;
@@ -49,7 +57,7 @@ export function renderAll() {
     }
     renderThree(state.dataset, room);
     renderThreeRank(state.dataset, room, segments);
-    renderThreeRankChart(state.dataset, room);
+    renderThreeRankChart(state.dataset, room, all);
     // 传对齐后的 segments 而不是 rows：renderRankPoints 拿到 rows 会自己再算一遍，
     // 把末点对齐覆盖掉，刻度 1788 与曲线末端 1984 又会分叉
     renderRankPoints([], {
@@ -175,30 +183,25 @@ function rebuildFilterChips() {
   if (!roomHost) return;
   const label = (r) =>
     three ? (state.dataset?.rooms?.[r]?.roomLabel || r) : roomChipLabel(r);
-  // 三麻的聚合是分房间存的，没有「全部」这一档——混在一起就没有段位分可读
-  roomHost.innerHTML = three
-    ? rooms
-        .map(
-          (r) =>
-            `<button class="chip${state.filters.room === r ? " is-active" : ""}" data-room="${r}">${label(r)}</button>`
-        )
-        .join("")
-    : `<button class="chip is-active" data-room="">全部</button>` +
-      rooms.map((r) => `<button class="chip" data-room="${r}">${label(r)}</button>`).join("");
+  // 三麻也留「全部」：逐局清单能算合计数，段位走势本身就是跨房间一条线；
+  // 只有牌效率那几项是各房间的聚合值，合计时按局数加权并在脚注说明。
+  const allChip = `<button class="chip${state.filters.room ? "" : " is-active"}" data-room="">全部</button>`;
+  roomHost.innerHTML =
+    (three ? allChip : "") +
+    rooms
+      .map(
+        (r) =>
+          `<button class="chip${state.filters.room === r ? " is-active" : ""}" data-room="${r}">${label(r)}</button>`
+      )
+      .join("");
 
   roomHost.onclick = (e) => {
     const btn = e.target.closest(".chip");
     if (!btn) return;
     const room = btn.dataset.room;
-    if (three) {
-      // 三麻必须选中一个房间：没有「全部」可退
-      if (!room || state.filters.room === room) return;
-      state.filters.room = room;
-    } else {
-      // 房间是单选：牌谱屋的房间筛选也只有一项生效，多选会让段位基准、安定段位
-      // 这些「必须单一房间才有意义」的卡无从取值。再点一次当前房间等于取消。
-      state.filters.room = !room || state.filters.room === room ? "" : room;
-    }
+    // 房间是单选：牌谱屋的房间筛选也只有一项生效，多选会让段位基准、安定段位
+    // 这些「必须单一房间才有意义」的卡无从取值。再点一次当前房间等于取消。
+    state.filters.room = !room || state.filters.room === room ? "" : room;
     syncFilterChips();
     renderAll();
   };
@@ -442,6 +445,9 @@ export function initFilters() {
 // 多份数据集的索引由 `python -m majoul datasets` 生成；没有索引时退回单文件。
 const DATASET_KEY = "majoul.dataset";
 const VARIANT_KEY = "majoul.variant";
+// 上一次的「主数据集」是哪个文件。主号换了（web/data/default.json 改过）时，
+// 浏览器里记住的那份要作废，否则改了配置仍一直打开旧主号。
+const PRIMARY_KEY = "majoul.primary";
 
 async function fetchIndex() {
   try {
@@ -496,8 +502,8 @@ export function applyDataset(data) {
 
 export function resetFilters({ rerender = true } = {}) {
   state.filters = {
-    // 三麻的聚合按房间分开存，必须选中一个；四麻默认「全部」
-    room: state.variant === "3p" ? (state.dataset?.defaultRoom || "") : "",
+    // 两个版本都默认「全部」：三麻合计数由逐局清单算，分房间再看才有意义的是安定段位
+    room: "",
     time: { preset: "all", from: "", to: "" },
     rank: "",
     onlyAnalyzed: false,
@@ -655,11 +661,22 @@ export async function boot() {
       // 只在记忆的那一类里找；该类不存在时退回全部
       const pool = list.filter((d) => (d.variant || "4p") === savedVariant);
       const candidates = pool.length ? pool : list;
-      // 没有记忆时回主数据集（dataset.json / dataset-3p.json），而不是索引里排第一的那份：
+      const primary = candidates.find((d) => d.primary);
+      // 主号换过就把上次记住的那份作废：主数据集从 A 改成 B 之后，
+      // localStorage 里还留着 A，改配置的人反而看不到自己刚设的默认
+      let lastPrimary = null;
+      try {
+        lastPrimary = localStorage.getItem(PRIMARY_KEY);
+        if (primary && lastPrimary && lastPrimary !== primary.file) saved = null;
+        if (primary) localStorage.setItem(PRIMARY_KEY, primary.file);
+      } catch {
+        // 忽略：隐私模式下 localStorage 可能不可写，退回按 primary 选
+      }
+      // 没有记忆时回主数据集（default.json 指定的那份），而不是索引里排第一的那份：
       // 索引按「最近还在打」排序，朋友昨天打了两局就会把你的页面顶掉
       file =
         candidates.find((d) => d.file === saved)?.file ||
-        candidates.find((d) => d.primary)?.file ||
+        primary?.file ||
         candidates[0].file;
     }
     await loadDataset(file, list);

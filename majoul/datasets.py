@@ -11,8 +11,11 @@
 索引里只放页面需要的摘要：文件名、玩家名、局数、数据截至时间、是否主数据集。
 局数之外的统计一律不进索引，否则就要维护第二套口径，迟早和 dataset 里的对不上。
 
-排序按「最近还在打」，但默认打开哪一份由 ``primary`` 决定（``dataset.json``）：
-按排序取第一份的话，朋友昨天打两局就会把主人的页面顶掉。
+排序按「最近还在打」，但默认打开哪一份由 ``primary`` 决定：按排序取第一份的话，
+朋友昨天打两局就会把主人的页面顶掉。``primary`` 来自 ``web/data/default.json``
+（``{"4p": "dataset-xxx.json", "3p": "..."}``），没配置时退回 ``dataset.json`` /
+``dataset-3p.json``。把主号写进配置文件而不是代码，换号只改一行，也不会把
+牌谱屋 ID 带进公开仓库。
 """
 
 from __future__ import annotations
@@ -25,6 +28,27 @@ from pathlib import Path
 from .config import WEB_DIR
 
 INDEX_NAME = "index.json"
+# 哪一份是「主人的」数据集由这份本地配置决定，不写死在代码里：
+# 主号会换（换号、换小号练手），写死就意味着每次都要改代码、还会把牌谱屋 ID
+# 提交进公开仓库。文件本身在 .gitignore 里，只存在于本机。
+DEFAULT_NAME = "default.json"
+
+
+def _defaults(web_dir: Path) -> dict[str, str]:
+    """读 ``web/data/default.json``：``{"4p": "dataset-xxx.json", "3p": ...}``。"""
+    fallback = {"4p": "dataset.json", "3p": "dataset-3p.json"}
+    try:
+        raw = json.loads((web_dir / "data" / DEFAULT_NAME).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return fallback
+    if not isinstance(raw, dict):
+        return fallback
+    out = dict(fallback)
+    for variant in ("4p", "3p"):
+        name = raw.get(variant)
+        if isinstance(name, str) and name.strip():
+            out[variant] = Path(name.strip()).name
+    return out
 
 
 def _summary(path: Path) -> dict | None:
@@ -38,9 +62,9 @@ def _summary(path: Path) -> dict | None:
     player = data.get("player") or {}
     return {
         "file": f"data/{path.name}",
-        # 主数据集固定是 dataset.json；三麻的对应 dataset-3p.json。
-        # 其余是别人的：页面默认打开主数据集，不按「谁最近在打」排
-        "primary": path.name in ("dataset.json", "dataset-3p.json"),
+        # primary 由 write() 按本地 default.json 统一决定；这里先占位，
+        # 免得两处各写一套判定，改了一处漏一处
+        "primary": False,
         # 4p / 3p：三麻没有逐局记录，页面只保留总览，靠这个字段分组与裁剪导航
         "variant": data.get("variant") or "4p",
         "name": player.get("name") or path.stem,
@@ -71,6 +95,9 @@ def write(web_dir: Path = WEB_DIR) -> Path | None:
         # 一份数据集都没有时不留索引，否则页面会拿一份指向不存在文件的清单
         target.unlink(missing_ok=True)
         return None
+    defaults = _defaults(web_dir)
+    for item in items:
+        item["primary"] = item["file"].split("/")[-1] == defaults.get(item["variant"], "")
     payload = {
         "generatedAt": datetime.now().isoformat(timespec="seconds"),
         "datasets": items,

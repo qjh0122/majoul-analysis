@@ -803,8 +803,19 @@ export function renderStableLevel(rows) {
   // 所以结果是「按现在这个顺位结构一直打」的上界，不是预测。
   const tally = new Map();
   for (const g of rows) tally.set(g.room, (tally.get(g.room) || 0) + 1);
-  const room =
+  const byCount =
     [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || state.dataset?.rankPoints?.mainRoom;
+
+  // 房间最终由段位决定：豪/圣只能打玉之间，杰只能打金之间。只看局数会在
+  // 「补抓了几局玉之间、段位已升到豪1」之后，拿金之间 75 局去算豪1——
+  // 金之间根本打不到豪1，结果会冒出「魂+」这种不可能的值。
+  const latestRow = [...rows]
+    .filter((g) => g.dan)
+    .sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0];
+  const c = state.dataset?.rankPoints?.constants;
+  const major = latestRow && c?.danMajor ? c.danMajor[latestRow.dan.slice(0, 2)] : null;
+  const needRoom = major && c?.levelRoom ? c.levelRoom[major] : null;
+  const room = needRoom || byCount;
   const stable = searchStableLevel(rows, room);
   const roomLabel = { Jade: "玉之间", Gold: "金之间", Throne: "王座间" }[room] || room || "";
 
@@ -815,7 +826,9 @@ export function renderStableLevel(rows) {
       empty: "当前筛选条件下没有对局",
       room: `「${roomLabel}」没有可用的段位表`,
       noFourth: `${have} 局${roomLabel}里没有四位局，期望值无解`,
-      few: `当前筛选只有 ${have} 局${roomLabel}对局，不足 ${SMALL_SAMPLE} 局`,
+      few: needRoom && needRoom !== byCount
+        ? `当前段位 ${latestRow ? danLabel(latestRow.dan) : "-"} 只能打${roomLabel}，但这批数据里${roomLabel}只有 ${have} 局`
+        : `当前筛选只有 ${have} 局${roomLabel}对局，不足 ${SMALL_SAMPLE} 局`,
     }[reason];
     host.innerHTML = `<div class="empty">${title}</div>`;
     if (note) {
@@ -829,10 +842,9 @@ export function renderStableLevel(rows) {
     return;
   }
 
-  // 当前段位取筛选范围内最后一局，避免「筛了旧数据却拿今天的段位比」
-  const latest = [...rows]
-    .filter((g) => g.dan)
-    .sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0];
+  // 当前段位取筛选范围内最后一局，避免「筛了旧数据却拿今天的段位比」；
+  // 上面的 room 判定已经取过一次，这里直接复用
+  const latest = latestRow;
   const fourth = (stable.rates[3] * 100).toFixed(1);
   const ladderText = stable.ladder
     .map((x) => `${x.label} ${x.expected > 0 ? "+" : ""}${x.expected}`)
@@ -944,7 +956,67 @@ export function renderCurrentSegment(rows) {
 // 直接不出现，而不是留一张写着「不可用」的空卡。
 
 export function threeRoomOf(data, room) {
+  if (!room) return threeAll(data);
   return data?.rooms?.[room] || data?.rooms?.[data?.defaultRoom] || null;
+}
+
+// 「全部」：两个房间合在一起看。顺位与平均顺位用逐局清单算（精确），
+// 牌效率那几项只有各房间的聚合值，按局数加权——脚注里要写明是加权值，
+// 不能让它看起来像逐局统计。段位取最近一局所在房间，段位分本来就是账号唯一一套。
+function threeAll(data) {
+  const rooms = Object.values(data?.rooms || {});
+  if (!rooms.length) return null;
+  const games = data?.games || [];
+  const count = rooms.reduce((a, r) => a + (r.count || 0), 0);
+  const weighted = (fn) => {
+    let s = 0;
+    let w = 0;
+    for (const r of rooms) {
+      const v = fn(r);
+      if (v == null) continue;
+      s += v * (r.count || 0);
+      w += r.count || 0;
+    }
+    return w ? s / w : null;
+  };
+
+  const extended = {};
+  for (const r of rooms) {
+    for (const k of Object.keys(r.extended || {})) {
+      extended[k] = weighted((x) => x.extended?.[k] ?? null);
+    }
+  }
+
+  let rankRates;
+  let avgRank;
+  if (games.length) {
+    const n = games.length;
+    rankRates = [1, 2, 3].map((k) => games.filter((g) => g.rank === k).length / n);
+    avgRank = games.reduce((a, g) => a + g.rank, 0) / n;
+  } else {
+    rankRates = [0, 1, 2].map((k) => weighted((r) => r.rankRates?.[k] ?? null));
+    avgRank = weighted((r) => r.avgRank ?? null);
+  }
+
+  const latest = [...games].sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0];
+  const cur = (latest && data.rooms?.[latest.room]) || rooms[0];
+  const top = rooms.reduce(
+    (a, r) => ((r.maxLevel?.id || 0) > (a?.maxLevel?.id || 0) ? r : a),
+    rooms[0]
+  );
+
+  return {
+    room: "",
+    roomLabel: "全部房间",
+    count,
+    avgRank,
+    rankRates,
+    level: cur?.level || {},
+    maxLevel: top?.maxLevel || {},
+    extended,
+    stable: null,
+    isAll: true,
+  };
 }
 
 const threePct = (v) => (v == null ? "-" : `${(v * 100).toFixed(1)}%`);
@@ -1105,7 +1177,7 @@ export function renderThree(data, room) {
       label: "对局数",
       value: String(n),
       unit: "局",
-      foot: `${t.roomLabel} · 牌谱屋收录`,
+      foot: t.isAll ? "两房间合计 · 逐局清单" : `${t.roomLabel} · 牌谱屋收录`,
     },
     {
       label: "平均顺位",
@@ -1155,7 +1227,7 @@ export function renderThree(data, room) {
   const tabs = document.getElementById("threeTabs");
   const panels = document.getElementById("threePanels");
   const hint = document.getElementById("threeEffHint");
-  if (hint) hint.textContent = `${n} 局 · ${t.roomLabel}`;
+  if (hint) hint.textContent = `${n} 局 · ${t.roomLabel}` + (t.isAll ? " · 牌效率按局数加权" : "");
   if (tabs) {
     tabs.innerHTML = Object.entries(groups)
       .map(
@@ -1190,6 +1262,31 @@ export function renderThreeRank(data, room, segments = []) {
   const lv = t.level || {};
   // 刻度卡与安定段位是两件事：样本不足只影响安定段位，刻度照样要有。
   renderThreeScale(t, room, segments);
+
+  // 「全部」没有单一房间的顺位率可用：两个房间的对手强度与罚分不同，
+  // 混在一起算出来的安定段位没有含义。把两个房间的结果并列摆出来，
+  // 比一句「请选房间」有用——一眼能看到差一整段。
+  if (t.isAll) {
+    const cells = Object.values(data.rooms || {}).map((r) => {
+      const s = r.stable;
+      const value = s && !s.insufficient ? s.label : "样本不足";
+      return `<div><span>${r.roomLabel || ""}</span><b>${value}</b></div>`;
+    });
+    host.innerHTML = `
+      <div class="stable-main">
+        <div class="stable-value" style="font-size:21px;line-height:1.5">按房间看</div>
+        <div class="stable-sub">对手强度与罚分不同，合在一起没有意义</div>
+      </div>
+      <div class="stable-grid">${cells.join("")}</div>
+      <div class="stable-comp">选一个房间，可以看逐级期望与到魂天的局数。</div>
+    `;
+    const allNote = document.getElementById("threeStableNote");
+    if (allNote) {
+      allNote.textContent = "三金南与三玉南的安定段位可以差一整段；上方走势与刻度不受影响，是跨房间的连续阶梯。";
+    }
+    return;
+  }
+
   const stable = t.stable || null;
   const roomLabel = t.roomLabel || "";
 

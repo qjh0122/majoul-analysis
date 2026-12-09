@@ -90,10 +90,11 @@ export function renderRankChart(rows) {
 
 // 与四麻那张同一套视觉，只是少一档、基准线换成 33.3%。三麻没有逐局记录，
 // 数据直接来自牌谱屋的 rank_rates。
-export function renderThreeRankChart(data, room) {
+export function renderThreeRankChart(data, room, preset) {
   const chart = ensureChart("chartThreeRank");
   if (!chart) return;
-  const t = data?.rooms?.[room] || data?.rooms?.[data?.defaultRoom];
+  // preset 是「全部」时的合计对象（由 views 的 threeRoomOf 合成），没有就按房间取
+  const t = preset || data?.rooms?.[room] || data?.rooms?.[data?.defaultRoom];
   const rates = t?.rankRates || [];
   if (!t || rates.length < 3) {
     chart.clear();
@@ -1057,9 +1058,12 @@ export function renderRankPoints(rows, opts = {}) {
     const x0 = offset;
     const x1 = offset + seg.games;
 
-    // 该段的折线：段内点从起始分开始，跨段不连线（用 null 断口）
-    const data = seg.points.map((v, j) => [offset + j, v]);
-    if (i < segments.length - 1) data.push([offset + seg.games + 1, null]);
+    // 段与段首尾相接：本段第一点先落在上一段的末分上，再垂直落到本段起点，
+    // 跨段就是一条竖线，而不是两格空白。早先每段末尾塞一个 null、再把 offset 加 2，
+    // 四段连起来就多出好几处断口，整张图看着松。
+    const data = [];
+    if (i > 0) data.push([x0, segments[i - 1].endPoint]);
+    seg.points.forEach((v, j) => data.push([offset + j, v]));
     series.push({
       name: names[i],
       type: "line",
@@ -1098,6 +1102,45 @@ export function renderRankPoints(rows, opts = {}) {
       tooltip: { show: false },
     });
 
+    // 起始线：本段的起跑分，横贯该段。与升段线同形不同色——
+    // 各段起点不一样（600 / 700 / 1000 / 1400），只靠一个菱形数不容易横向比较
+    series.push({
+      name: `${names[i]} 起始线`,
+      type: "line",
+      data: [[x0, seg.startPoint], [x1, seg.startPoint]],
+      showSymbol: false,
+      silent: true,
+      lineStyle: { color: "#6f8f80", type: "dashed", width: isCurrent ? 1.2 : 0.9, opacity: isCurrent ? 0.8 : 0.45 },
+      z: 2,
+      tooltip: { show: false },
+    });
+
+    // 两条线的分数：红线上方标「满」，灰线下方标「起」，段名夹在中间
+    const midX = x0 + Math.max(0.5, seg.games / 2);
+    series.push({
+      name: `${names[i]} 分数`,
+      type: "scatter",
+      data: [
+        { value: [midX, seg.maxPoint], name: "满", label: { position: "top", color: "#b3372f" } },
+        { value: [midX, seg.startPoint], name: "起", label: { position: "bottom", color: "#4f6f62" } },
+      ],
+      symbol: "circle",
+      symbolSize: 1,
+      itemStyle: { color: "transparent", borderWidth: 0 },
+      silent: true,
+      label: {
+        show: true,
+        formatter: (p) => `${p.data.name} ${Math.round(p.data.value[1])}`,
+        distance: 2,
+        fontSize: 9,
+        backgroundColor: "rgba(255,255,255,.85)",
+        padding: [0, 3],
+        borderRadius: 2,
+      },
+      z: 7,
+      tooltip: { show: false },
+    });
+
     // 段位名字直接写在图上：右上角图例有七八条同色系，根本对不上哪条是哪段。
     // 挂在各段自己那条升段线下方，归谁一目了然，图例就可以不要了。
     // symbol 用 1px 透明点而不是 "none"：ECharts 对 "none" 的系列连 label 一起跳过。
@@ -1128,15 +1171,16 @@ export function renderRankPoints(rows, opts = {}) {
     if (i > 0 && level !== null && levels[i - 1] !== null && level < levels[i - 1]) {
       const major = Math.floor((level - 1) / 3) !== Math.floor((levels[i - 1] - 1) / 3);
       drops.push({
-        x: x0 - 1,
+        // 段间已经没有空隙，三角放进段内半格，避开起点那个菱形
+        x: x0 + 0.6,
         y: seg.startPoint,
         text: `${major ? "掉段" : "掉小段"} ${segments[i - 1].label}→${seg.label}`,
       });
     }
 
     // 段界竖虚线（第一段左侧不画）
-    if (i > 0) boundaries.push([{ xAxis: x0 - 0.5 }, { xAxis: x0 - 0.5 }]);
-    offset = x1 + 2;
+    if (i > 0) boundaries.push([{ xAxis: x0 }, { xAxis: x0 }]);
+    offset = x1;
   });
 
   // 掉段标记画在段间的空隙里（x0-1），不与起点菱形争位置；标签朝上，菱形数值朝下
@@ -1170,7 +1214,7 @@ export function renderRankPoints(rows, opts = {}) {
   series.push({
     name: "当前",
     type: "scatter",
-    data: [[offset - 2, cur.endPoint]],
+    data: [[offset, cur.endPoint]],
     symbolSize: 10,
     itemStyle: { color: "#b3372f", borderColor: "#fff", borderWidth: 1.5 },
     label: { show: true, formatter: `当前 ${Math.round(cur.endPoint)}`, position: "top", distance: 8, fontSize: 11, fontWeight: "bold", color: "#b3372f", backgroundColor: "rgba(255,255,255,.88)", padding: [2, 4], borderRadius: 3 },
@@ -1185,13 +1229,15 @@ export function renderRankPoints(rows, opts = {}) {
       tooltip: {
         trigger: "axis",
         formatter: (ps) => {
-          const p = ps.find((x) => x.seriesType === "line" && x.data && x.data[1] != null && !x.seriesName.includes("升段线"));
+          const p = ps.find(
+            (x) => x.seriesType === "line" && x.data && x.data[1] != null && !x.seriesName.includes("线")
+          );
           if (!p) return "";
           const x = p.data[0];
           let acc = 0, seg = segments[segments.length - 1], idx = 0;
           for (const s of segments) {
             if (x <= acc + s.games) { seg = s; idx = x - acc; break; }
-            acc += s.games + 2;
+            acc += s.games;
           }
           const room = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
           const roomName = { Jade: "玉之间", Gold: "金之间", Throne: "王座间" }[room] || room || "";
@@ -1223,16 +1269,16 @@ export function renderRankPoints(rows, opts = {}) {
   if (hint) {
     hint.textContent =
       opts.hintText ||
-      (`${segments.length} 个小段 · 菱形=窗口起点，红虚线=升段线` + (drops.length ? " · ▼=掉段" : ""));
+      (`${segments.length} 个小段 · 菱形=段起点，红虚线=升段线，灰虚线=起始线` + (drops.length ? " · ▼=掉段" : ""));
   }
   if (note) {
     // 各段起/满点为何不同、菱形为何是「那一刻的分数」都在标题的 ? 里；这里只留唯一一处会误读的点
     const total = segments.reduce((a, s) => a + s.games, 0);
-    // 只有一段时没有「段间断开」，这句会让人去找一个不存在的断口
+    // 只有一段时没有「跨段」，这句会让人去找一个不存在的跳变
     note.textContent =
       `${total} 局 · ${segments.length} 段` +
       (drops.length ? ` · ${drops.length} 次掉段` : "") +
-      (segments.length > 1 ? " · 段间断开=分数回到新段起点" : "");
+      (segments.length > 1 ? " · 跨段竖线=分数回到新段起点" : "");
   }
 }
 

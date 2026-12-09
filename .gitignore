@@ -7,6 +7,7 @@ report.html
 web/data/dataset.json
 web/data/dataset-*.json
 web/data/index.json
+web/data/default.json
 
 # ── 密钥 ──
 .env
