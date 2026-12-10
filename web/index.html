@@ -192,19 +192,19 @@
       <div class="card">
         <div class="card-head">
           <h2>段位分走势</h2>
-          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看段位分走势的口径说明" aria-expanded="false">?</button><span class="tip-body">每局 pt 由终局点数与顺位按公开公式反推，按<b>连续相同的段位</b>切段后从起始分累加。各段起分（满点一半）与满点都不同，所以每段单独标出起点（空心菱形）与升段线（红虚线），段位名直接写在该段升段线下方。菱形是筛选窗口起点那一刻的实际分数，不是段起始分。升段和掉段都会让分数回到<b>新段的起点</b>，所以段间断口本身不表示方向；掉段用红色 ▼ 标出，跨大段记「掉段」，同大段内退一星记「掉小段」。初段与士1 不会掉成负分，停在 0。</span></span> <span id="rankChartHint"></span></span>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看段位分走势的口径说明" aria-expanded="false">?</button><span class="tip-body">每局 pt 由终局点数与顺位按公开公式反推，按<b>连续相同的段位</b>切段后从起始分累加。<b>固定用全部对局</b>，不吃上方筛选——段位分是连续累积的，截中间一段会画出「从这个分数突然开始」的假起点。各段起分（满点一半）与满点都不同，所以每段单独标出起点（空心菱形）与升段线（红虚线），段位名直接写在该段升段线下方。菱形是这批数据第一局之前的分数，不是段起始分。升段和掉段都会让分数回到<b>新段的起点</b>，所以段间断口本身不表示方向；掉段用红色 ▼ 标出，跨大段记「掉段」，同大段内退一星记「掉小段」。初段与士1 不会掉成负分，停在 0。</span></span> <span id="rankChartHint"></span></span>
         </div>
         <div class="chart chart-tall" id="chartRankPoints"></div>
         <p class="note" id="rankPointsNote"></p>
       </div>
       <div class="grid-2">
         <div class="card">
-          <div class="card-head"><h2>安定段位</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看口径的口径说明" aria-expanded="false">?</button><span class="tip-body">逐级搜索：杰1→魂天，每级用该级的罚分与主场房间算期望 pt，取由正转负的那一级。到顶仍为正 → 魂+。<b>随筛选变化</b>，不足 20 局不显示；跨房间沿用主房间顺位率，是上界不是预测。</span></span></span></div>
+          <div class="card-head"><h2>安定段位</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看口径的口径说明" aria-expanded="false">?</button><span class="tip-body">逐级搜索：杰1→魂天，每级用该级的罚分与主场房间算期望 pt，取由正转负的那一级。到顶仍为正 → 魂+。<b>随上方筛选变化</b>：时间、房间、位次、Rating 都会重算样本，与牌谱屋按场次范围看安定段位同一口径。不足 20 局不显示；跨房间沿用主房间顺位率，是上界不是预测。</span></span></span></div>
           <div class="stable-card" id="stableCard"></div>
           <p class="note" id="stableNote"></p>
         </div>
         <div class="card">
-          <div class="card-head"><h2>当前段位刻度</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看当前段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">起始分是满点的一半，跌破 0 掉回上一小段。标尺自左至右是掉段线（0）→ 本段起点 → 当前分 → 升段线（满点）。「距掉段」= 当前分 − 0，所以低于起点时它仍为正数，掉段看的是它是否归零。这是逐局累积的快照，单局大胜大负都会让刻度跳动。</span></span> <span id="currentSegHint"></span></span></div>
+          <div class="card-head"><h2>当前段位刻度</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看当前段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">起始分是满点的一半，跌破 0 掉回上一小段。标尺自左至右是掉段线（0）→ 本段起点 → 当前分 → 升段线（满点）。「距掉段」= 当前分 − 0，所以低于起点时它仍为正数，掉段看的是它是否归零。与走势<b>同源</b>，同样固定用全部对局，不吃筛选。</span></span> <span id="currentSegHint"></span></span></div>
           <div class="seg-scale" id="segScale"></div>
           <p class="note" id="lastSegmentNote"></p>
         </div>
@@ -338,7 +338,7 @@
       <div class="card">
         <div class="card-head">
           <h2>段位分走势</h2>
-          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位分走势的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻没有 Mortal 评分，但有逐局清单。每局 pt 由终局点数（基准 35000）与顺位按公开公式反推，按<b>连续相同的段位</b>切段后从起始分累加。末端与牌谱屋聚合值对齐，残差按段内局数匀摊（每局几分），所以最后一局的分与「当前段位刻度」一致。金南与玉南共用同一条段位阶梯。</span></span> <span id="threeRankHint"></span></span>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位分走势的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻没有 Mortal 评分，但有逐局清单。每局 pt 由终局点数（基准 35000）与顺位按公开公式反推，按<b>连续相同的段位</b>切段后从起始分累加。<b>固定用全部对局</b>，不吃上方筛选。末端与牌谱屋聚合值对齐，残差按段内局数匀摊（每局几分），所以最后一局的分与「当前段位刻度」一致。金南与玉南共用同一条段位阶梯。</span></span> <span id="threeRankHint"></span></span>
         </div>
         <div class="chart chart-tall" id="threeRankPoints"></div>
         <p class="note" id="threeRankNote"></p>
@@ -347,7 +347,7 @@
         <div class="card">
           <div class="card-head">
             <h2>安定段位</h2>
-            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻安定段位的口径说明" aria-expanded="false">?</button><span class="tip-body">与四麻同一条逐级搜索，只换一套表：基准点 35000、顺位差 <code>[15, 0, −15]</code>、房间加算只加一位、罚分更重。从当前段位逐级试算，取期望 pt 由正转负的那一级。<b>不足 20 局不显示</b>；跨房间沿用本房间顺位率，是上界不是预测。</span></span></span>
+            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻安定段位的口径说明" aria-expanded="false">?</button><span class="tip-body">与四麻同一条逐级搜索，只换一套表：基准点 35000、顺位差 <code>[15, 0, −15]</code>、房间加算只加一位、罚分更重。从当前段位逐级试算，取期望 pt 由正转负的那一级。<b>随上方筛选变化</b>：时间与房间都会重算样本。<b>不足 20 局不显示</b>；跨房间沿用本房间顺位率，是上界不是预测。</span></span></span>
           </div>
           <div class="stable-card" id="threeStableCard"></div>
           <p class="note" id="threeStableNote"></p>
@@ -355,7 +355,7 @@
         <div class="card">
           <div class="card-head">
             <h2>当前段位刻度</h2>
-            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻段位与四麻<b>互相独立</b>，各自一套段位分。起始分是满点的一半，跌破 0 掉回上一小段。标尺自左至右是掉段线（0）→ 本段起点 → 当前分 → 升段线（满点）。刻度与上方走势<b>同源</b>：都按当前筛选的逐局清单推算。</span></span> <span id="threeSegHint"></span></span>
+            <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看三麻段位刻度的口径说明" aria-expanded="false">?</button><span class="tip-body">三麻段位与四麻<b>互相独立</b>，各自一套段位分。起始分是满点的一半，跌破 0 掉回上一小段。标尺自左至右是掉段线（0）→ 本段起点 → 当前分 → 升段线（满点）。刻度与上方走势<b>同源</b>：都按全部逐局清单推算，不吃筛选。</span></span> <span id="threeSegHint"></span></span>
           </div>
           <div class="seg-scale" id="threeSegScale"></div>
           <p class="note" id="threeSegNote"></p>
@@ -376,7 +376,7 @@
       <p>时间筛选与牌谱屋同一套选项：全部、自定开始 / 结束时间、最近 4 / 13 / 26 / 52 周、本月、上月、今年、去年、最近 100 / 200 / 300 / 500 / 1000 / 2000 / 3000 / 5000 场。<b>时间基准是打开页面的当天</b>，不是数据里最后一局——所以「本月」就是当前自然月，最近一局停在上个月时它会显示 0 局，这是事实而不是故障。预设之间单选；自定起止可以只填一端。<br>
       <b>「最近 N 场」在房间筛选之后数</b>：在玉南里选 100 场，得到的是玉南的最近 100 场，不是全局最近 100 场里再挑出玉南。<br>
       房间是单选（金南 / 玉南 / 王座南）：段位基准对照与安定段位的基准表和 pt 加算表都是按房间给的，多选只会让它们退回「自己挑一个房间」，不如让选择明确。<br>
-      本台只抓了南场（牌谱屋模式 9 金南 / 12 玉南 / 16 王座南），东场（8 / 11 / 15）没有入库，<code>dataset.json</code> 里也没有 mode 字段，所以房间名统一带「南」。所有视图共用这套筛选，唯一例外是诊断页的自查报告——它固定用全部对局，因为变点检测需要长序列。</p>
+      本台只抓了南场（牌谱屋模式 9 金南 / 12 玉南 / 16 王座南），东场（8 / 11 / 15）没有入库，<code>dataset.json</code> 里也没有 mode 字段，所以房间名统一带「南」。总览、趋势、对局、复盘、诊断共用这套筛选。段位页分两块：走势与刻度固定用全部对局（截一段会画出假起点），<b>安定段位跟随筛选</b>（换场次范围就换一个结论）。诊断页的自查报告也固定用全部对局，因为变点检测需要长序列。</p>
       <h3>样本少的时候</h3>
       <p>低于 20 局时页头会标「样本少，比例波动大」，平均顺位也不再判「优于 / 落后随机基准」。滚动均位（20 局）、四象限（40 局）、Rating 分箱（20 局）、直方图（12 局）、安定段位（20 局）、自查报告（60 局）在样本不足时不出图，改为说明原因；偏离率随巡目要求每巡至少 100 次决策。段位基准对照在不足 100 小局时照画，但差值不上红绿、图注标「差值不可比」——9 小局就能把一位率差出 24pp。顺位分布这类本身是「构成」的图照画，只在标题旁提示样本量。</p>
       <h3>平均顺位</h3>

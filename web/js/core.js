@@ -175,6 +175,9 @@ export const danToLevel = (dan) => {
 /* ------------------------------ 数据筛选 ------------------------------ */
 
 export function applyFilters(opts = {}) {
+  // 段位页不看筛选：段位分是连续累积的历史，只截中间一段会画出「从某个分数突然
+  // 开始」的假曲线，段起点与升段线也会跟着错位。要看全量就显式要全量。
+  if (opts.all) return state.games;
   const f = state.filters;
 
   // 房间先于时间：牌谱屋的「最近 100 场」是在当前房间/规则下数的。
@@ -636,18 +639,20 @@ export function searchStableAgg({ rates, deltas, startMajor, startMinor, score, 
 }
 
 // 四麻入口：从逐局聚合成顺位率与各顺位平均点数差，再交给上面的搜索。
-export function searchStableLevel(rows, room) {
+export function searchStableLevel(rows, room, variant = "4p") {
   // 顺位率只用主房间的实测数据，跨房间时沿用同一组——不加折减，
   // 所以结果是「按现在这个顺位结构一直打」的上界，图注里要写明。
+  // 档数按玩法取：四麻四位扣罚分，三麻三位扣罚分。写死 4 会让三麻永远判「没有四位局」。
+  const seats = variant === "3p" ? 3 : 4;
   const scoped = rows.filter(
-    (g) => g.rank >= 1 && g.rank <= 4 && g.scoreDelta != null && (!room || g.room === room)
+    (g) => g.rank >= 1 && g.rank <= seats && g.scoreDelta != null && (!room || g.room === room)
   );
   const n = scoped.length;
   if (n < SMALL_SAMPLE) return { insufficient: true, reason: "few", games: n, room };
 
-  const counts = [1, 2, 3, 4].map((r) => scoped.filter((g) => g.rank === r).length);
+  const counts = Array.from({ length: seats }, (_, i) => scoped.filter((g) => g.rank === i + 1).length);
   const rates = counts.map((k) => k / n);
-  if (!rates[3]) return { insufficient: true, reason: "noFourth", games: n, room };
+  if (!rates[seats - 1]) return { insufficient: true, reason: "noFourth", games: n, room };
   const deltas = counts.map((k, i) =>
     k ? mean(scoped.filter((g) => g.rank === i + 1).map((g) => g.scoreDelta)) : 0
   );

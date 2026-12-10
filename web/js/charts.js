@@ -1003,20 +1003,20 @@ export function renderRankPoints(rows, opts = {}) {
   const note = document.getElementById(ids.note || "rankPointsNote");
   if (!chart) return;
 
-  // 用筛选后的对局重建轨迹：只看最近三个月时，图上就只出现这三个月走过的段。
-  // 三麻没有筛选，走 opts.segments 传入后台预计算的阶梯，两边画法完全一样。
+  // 段位页不吃筛选：段位分是连续历史，只画窗口内的一段会造出「从某个分数开始」的假起点。
+  // 三麻走 opts.segments 传入前端对齐过末端的阶梯，两边画法完全一样。
   const segments = opts.segments || computeSegments(rows);
 
   if (!segments.length) {
     chart.clear();
     chart.setOption({
-      title: { text: "当前筛选下无段位数据", left: "center", top: "middle", textStyle: { fontSize: 13, color: "#8a8880", fontWeight: 400 } },
+      title: { text: "没有段位数据", left: "center", top: "middle", textStyle: { fontSize: 13, color: "#8a8880", fontWeight: 400 } },
     });
     if (hint) hint.textContent = "";
     if (note) {
       note.textContent =
         opts.emptyNote ||
-        (rows.length ? "这些对局没有段位列。重新运行 python -m majoul crawl 可补抓。" : "当前筛选条件下没有对局。");
+        (rows.length ? "这些对局没有段位列。重新运行 python -m majoul crawl 可补抓。" : "这批数据里没有对局。");
     }
     return;
   }
@@ -1291,7 +1291,8 @@ export function renderRankPoints(rows, opts = {}) {
   if (hint) {
     hint.textContent =
       opts.hintText ||
-      (`${segments.length} 个小段 · 菱形=筛选后首局，红虚线=升段线，灰虚线=段起点` + (drops.length ? " · ▼=掉段" : ""));
+      (`全部对局 · ${segments.length} 个小段 · 菱形=首局，红虚线=升段线，灰虚线=段起点` +
+        (drops.length ? " · ▼=掉段" : ""));
   }
   if (note) {
     // 各段起/满点为何不同、菱形为何是「那一刻的分数」都在标题的 ? 里；这里只留唯一一处会误读的点

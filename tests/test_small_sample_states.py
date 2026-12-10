@@ -80,13 +80,13 @@ def test_stable_cards_share_one_markup_between_variants() -> None:
     """
     assert "function stableCardHtml(" in VIEWS
     assert "function stableMissing(" in VIEWS
-    # 两个渲染入口都必须调用它，而不是自己拼 stable-grid
-    for fn in ("export function renderStableLevel", "export function renderThreeRank"):
-        block = VIEWS[VIEWS.index(fn) :]
-        block = block[: block.index("\nexport function", 10) if "\nexport function" in block[10:] else len(block)]
-        assert "stableCardHtml(stable" in block, f"{fn} 没有走共用的安定段位卡"
+    # 四麻自己拼这张卡；三麻连整段渲染逻辑都复用（不再各写一份搜索与空态）
+    four = VIEWS[VIEWS.index("export function renderStableLevel") :]
+    assert "stableCardHtml(stable" in four
+    three = VIEWS[VIEWS.index("export function renderThreeRank") :]
+    assert "renderStableLevel(rows" in three, "三麻没有复用共用的安定段位卡"
     # 三麻不再单独拼一份卡片
-    assert 'class="stable-grid"' not in VIEWS[VIEWS.index("export function renderThreeRank") :]
+    assert 'class="stable-grid"' not in three
 
 
 def test_baseline_deltas_are_not_coloured_on_small_samples() -> None:
@@ -103,10 +103,11 @@ def test_avg_rank_footnote_does_not_judge_on_small_samples() -> None:
 
 
 def test_current_segment_separates_no_games_from_no_dan_column() -> None:
+    """段位页不吃筛选，所以空态只说「这批数据」：没有段位列要补抓，没对局要换数据集。"""
     block = VIEWS[VIEWS.index("export function renderCurrentSegment") :]
     head = block[: block.index("const seg = segs[segs.length - 1]")]
     assert "这些对局没有段位列" in head
-    assert "当前筛选条件下没有对局" in head
+    assert "这批数据里没有对局" in head
 
 
 def test_stat_tabs_warn_when_denominator_is_tiny() -> None:

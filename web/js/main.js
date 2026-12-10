@@ -28,34 +28,37 @@ export function renderAll() {
   // 三麻没有逐局记录（牌谱屋的 records 接口要验证码），所有按局统计的卡片都不成立，
   // 只渲染聚合总览，其余视图在导航里就不出现
   if (state.variant === "3p") {
-    // 三麻的逐局清单现在有了（crawl 从姊妹站点抓），所以走势与四麻走同一条路：
-    // 筛选后重算阶梯，房间、时间一变，曲线与刻度一起变。之前传的是后端预计算的
-    // 全房间阶梯，选了单个房间而走势仍画全部对局，刻度又取该房间聚合值，同页三个数。
+    // 三麻的逐局清单现在有了（crawl 从姊妹站点抓），所以走势与四麻走同一条路。
+    // 段位页不看筛选（与四麻同一口径）：段位分是连续累积的历史，只截一段会画出
+    // 「从某个分数突然开始」的假曲线。总览仍按房间筛选——那里的牌效率是聚合值。
     const room = state.filters.room;
     const rows = applyFilters();
-    const segments = computeSegments(rows);
+    const allRows = applyFilters({ all: true });
+    const segments = computeSegments(allRows);
     const all = threeRoomOf(state.dataset, room);
-    // 末点对齐到牌谱屋的聚合值：选房间时用该房间的；「全部」用最近一局所在房间的
-    // （段位分是账号唯一一套，最后一局在哪个房间，那个房间的聚合值就是当前分）
-    const lastRoom = rows.length
-      ? [...rows].sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0].room
+    // 末点对齐到牌谱屋的聚合值：「全部」时取最近一局所在房间的（段位分是账号唯一
+    // 一套，最后一局在哪个房间，那个房间的聚合值就是当前分）
+    const lastRoom = allRows.length
+      ? [...allRows].sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0].room
       : null;
     alignTail(
       segments,
-      state.dataset?.rooms?.[room || lastRoom]?.level?.score
+      state.dataset?.rooms?.[lastRoom || state.dataset?.defaultRoom]?.level?.score
     );
     // 页头徽标是四麻的口径（已分析/剔除），三麻不适用；留着上一份数据集的数字
     // 会让人以为三麻也有那么多局，所以这里改写成本数据集的口径
     const played = state.dataset?.stats?.played ?? 0;
     const total = state.dataset?.stats?.total ?? 0;
     const badge = document.getElementById("sampleBadge");
+    const badgeGames = rows.length;
     if (badge) {
       // 没有逐局清单的三麻数据集（例如别人的）只能按聚合报，不能写「样本 0 局」
       badge.innerHTML = played
-        ? `样本 <b>${rows.length}</b> 局 · 逐局清单 <b>${played}</b> 局`
+        ? `样本 <b>${badgeGames}</b> 局 · 逐局清单 <b>${played}</b> 局`
         : `样本 <b>${total}</b> 局 · 聚合统计`;
     }
     renderThree(state.dataset, room);
+    // segments 是全量阶梯（走势），rows 是筛选后的对局（安定段位）——两者分工与四麻一致
     renderThreeRank(state.dataset, room, segments, rows);
     renderThreeRankChart(state.dataset, room, all);
     // 传对齐后的 segments 而不是 rows：renderRankPoints 拿到 rows 会自己再算一遍，
@@ -64,11 +67,14 @@ export function renderAll() {
       segments,
       ids: { chart: "threeRankPoints", hint: "threeRankHint", note: "threeRankNote" },
       emptyNote: played
-        ? "当前筛选下没有可画的对局。"
+        ? "这批数据里没有可画的对局。"
         : "还没有三麻逐局清单：先跑 python -m majoul crawl --modes 22,24，再跑 majoul three。",
     });
     return;
   }
+  // 段位页：走势图与刻度固定吃全量（截一段会画出假起点），安定段位吃筛选后的样本
+  // ——牌谱屋也是这个分工。徽标跟着安定卡走，因为它是这一页唯一响应筛选的数。
+  const allRows = state.view === "rank" ? applyFilters({ all: true }) : null;
   const s = computeStats(rows);
   const dropped = ratingDropped();
 
@@ -97,9 +103,9 @@ export function renderAll() {
     renderRoomChart(rows);
   }
   if (state.view === "rank") {
-    renderRankPoints(rows);
+    renderRankPoints(allRows);
     renderStableLevel(rows);
-    renderCurrentSegment(rows);
+    renderCurrentSegment(allRows);
   }
   if (state.view === "review") {
     renderDecisions(rows);
@@ -123,6 +129,28 @@ export function switchView(view) {
   const target = state.variant === "3p" ? THREE_VIEWS[view] || "three" : view;
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b.dataset.view === view));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === `view-${target}`));
+  syncFilterControls();
+}
+
+// 筛选条按「视图 × 玩法」决定显示哪些控件。
+// 关键一条：段位页的走势图固定吃全量（截一段会画出假起点），但安定段位要看筛选后的
+// 样本——牌谱屋也是这个分工。所以段位页的筛选条必须留着，只是不喂给走势图。
+// 三麻总览是各房间聚合值，时间/位次/Rating 对它无效，只留房间；段位页才放开时间。
+function syncFilterControls() {
+  const three = state.variant === "3p";
+  const rankView = state.view === "rank";
+  const show = { time: !three || rankView, rank: !three, rating: !three, only: !three };
+  const set = (id, on) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = on ? "" : "none";
+  };
+  set("timeFilter", show.time);
+  set("rankFilter", show.rank);
+  set("ratingFilter", show.rating);
+  const onlyWrap = document.getElementById("onlyAnalyzed")?.closest(".switch");
+  if (onlyWrap) onlyWrap.style.display = show.only ? "" : "none";
+  const filters = document.getElementById("filters");
+  if (filters) filters.style.display = "";
 }
 
 // 三麻没有逐局记录，趋势 / 对局 / 复盘 / 诊断都无从计算。导航直接裁掉，
@@ -133,16 +161,7 @@ function applyNavForVariant() {
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.hidden = three && !allowed.includes(b.dataset.view);
   });
-  // 三麻只有房间维度的筛选是真的：时间/位次/Rating 都要逐局评分或逐局时间序列，
-  // 而总览与刻度用的是聚合值，留着这几个控件只会点下去页面不动。
-  // 用 style.display 而不是 hidden：这些控件的类里有 display:flex，作者样式会盖掉 [hidden]。
-  ["timeFilter", "rankFilter", "ratingFilter"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = three ? "none" : "";
-  });
-  const onlyWrap = document.getElementById("onlyAnalyzed")?.closest(".switch");
-  if (onlyWrap) onlyWrap.style.display = three ? "none" : "";
-
+  // 控件显隐交给 syncFilterControls（它还要看当前是哪个视图）。
   const keep = three && !allowed.includes(state.view) ? "overview" : state.view;
   switchView(keep);
 }
