@@ -1,0 +1,22 @@
+{
+  "uiHash": "80304902678c81e38766fe9ba7be5ab1aea10d807f1718e2fa61a2ad7068a24c",
+  "sources": [
+    "web/index.html",
+    "web/js/charts.js",
+    "web/js/core.js",
+    "web/js/main.js",
+    "web/js/views.js",
+    "web/styles.css"
+  ],
+  "images": [
+    "filter-time.png",
+    "rank-demotion.png",
+    "report-diag.png",
+    "report-mobile.png",
+    "report-overview.png",
+    "report-rank.png",
+    "report-review.png",
+    "report-trend.png",
+    "small-sample.png"
+  ]
+}

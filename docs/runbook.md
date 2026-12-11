@@ -126,9 +126,9 @@ python -m majoul batch                # 并发补齐 + 自动重试
 python -m majoul reports
 ```
 
-- 产物：`mortal_stats.csv`（和了 / 放铳 / 自摸 / 流局 / 立直 / 副露次数与点数）
+- 产物：`mortal_stats.csv`（和了 / 放铳 / 自摸 / 流局 / 立直 / 副露次数与点数，含 `houjuu_hands` 与 `reach_declare_houjuu`）
 - 走的是结果页里 `?data=` 指向的**静态**报告 JSON，不用过验证、不消耗额度，500 局约 1 分钟
-- 和下一步 `decisions` 读的是同一个 URL，进程内共用一次下载（`majoul/fetchcache.py`），所以两步连着跑只取一遍
+- `sync` 中会与 `decisions` 合并成单遍下载（`_backfill`），每局只取一次报告 JSON 并每 50 局落盘；单独跑 `reports` / `decisions` 时仍支持断点续跑
 - 每局都会用重建的终局分数与顺位和牌谱屋记录对一次；顺位必须完全一致，不一致会打印警告
 - 中断可续跑：已取过的 uuid 会跳过
 
@@ -138,11 +138,9 @@ python -m majoul reports
 python -m majoul decisions
 ```
 
-- 从同一份报告 JSON 的 `review.kyokus[].entries` 取 `is_equal = false` 的决策，
-  每局只留 Mortal 最有把握的 3 条，写入 `mortal_decisions.csv`。
-- 不取全量：510 局约 7 万条决策，全塞进 `dataset.json` 会让载荷翻倍，
-  而绝大多数决策本来就与最优解一致。
-- 中断可续跑；报告 JSON 结构变化时重跑即可，不消耗额度。
+- 从同一份报告 JSON 的 `review.kyokus[].entries` 提取**全量** `is_equal = false` 的偏离写入 `mortal_decisions.csv`，同时按巡目写入决策数与偏离数到 `mortal_junme.csv`。
+- 截断到每局 3 条是在 `dataset` 阶段进前端载荷时做的，这样既控制载荷体积，又不影响全量巡目统计口径。
+- 中断可续跑；报告 JSON 结构变化时加 `--refresh` 重取即可，不消耗额度。
 
 ### 2.7 段位基准（可选，不花钱）
 
@@ -190,11 +188,13 @@ python -m majoul report      # → report.html，双击即开
 ## 四、数据位置与清理
 
 ```
-data/<名字>/
-├─ paipu_list.csv       清单：uuid / 链接 / 时间 / 终局点数 / 顺位 / 房间 / 段位 / 同桌段位
+data/<ID>/
+├─ paipu_list.csv       四麻清单：uuid / 链接 / 时间 / 终局点数 / 顺位 / 房间 / 段位 / 同桌段位
+├─ paipu_list_3p.csv    三麻清单：字段同上（来自 ikeda.sapk.ch）
 ├─ mortal_results.csv   评分：rating / match_rate / 决策数 / 报告链接
-├─ mortal_stats.csv     牌效率：局数 / 和了 / 放铳 / 自摸 / 立直 / 副露 / 点数
-└─ mortal_decisions.csv 逐手偏离：巡目 / 手牌 / 实际 / 建议 / 置信度
+├─ mortal_stats.csv     牌效率：局数 / 和了 / 放铳（次与小局）/ 自摸 / 立直 / 副露 / 点数
+├─ mortal_decisions.csv 逐手偏离（全量）：巡目 / 手牌 / 实际 / 建议 / 置信度
+└─ mortal_junme.csv     巡目统计：每局各巡决策数 / 偏离数
 ```
 
 `data/`、`report.html`、`web/data/dataset.json` 都是本地产物，已被 `.gitignore` 排除。
@@ -236,30 +236,28 @@ rm -rf .cache/browser
 
 **`README.md` 只写「是什么、有什么功能、怎么用」，控制在 100 行内。** 口径、限制的推理过程、数字实测结论一律不进 README——放页面 `?`、侧栏抽屉或本手册。
 
-**仓库与文档不出现真实账号信息**：昵称、牌谱屋 ID、真实对局数字（局数、比率、段位）都不写进 README、手册、提交信息。提交信息描述改动，不复述数据。
+**仓库与文档不出现真实账号信息**：昵称、牌谱屋 ID、真实对局数字（局数、比率、段位）都不写进 README、手册、提交信息。提交信息描述改动，不复述数据。`tests/test_privacy_guard.py` 会在本地动态读取 `.env`、`data/` 与 `web/data/index.json` 中的敏感标识并扫描全部跟踪文件与提交消息，配合本地 `.git/hooks/pre-commit` 与 `commit-msg` 钩子自动拦截。
 
-截图用**合成数据**，不要用真实数据——仓库不放真实对局，截图也不放。环境与顺序：
+截图用**合成数据**，不要用真实数据——仓库不放真实对局，截图也不放。一键重拍全部截图并刷新指纹：
 
 ```bash
-python -m majoul sample --out build/sample --games 240
-python -m majoul dataset --data-dir build/sample --player-name 示例玩家 \
-    --out build/readme-web/data/dataset.json
-python -m majoul datasets --web-dir build/readme-web
-# 启动 http 指向 build/readme-web，逐视图截 .view.is-active 元素
+.venv/Scripts/python scripts/update_screenshots.py
 ```
+
+`tests/test_screenshots_fresh.py` 会在 pytest 与本地 `pre-commit` 钩子里比对 `web/` 源码指纹与 `docs/images/.manifest.json`，改了界面但忘了重拍截图会直接拦下提交。
 
 推送前自查一句：`git diff --stat` 里有没有 `README.md` 与 `docs/`。没有的话，要么这次真的没改到文档，要么就是漏了。顺手过一遍 `git diff`，确认没带出真实昵称、ID 或真实数字。
 
 ## 七、已知限制
 
 - **只收录金之间及以上**：牌谱屋不收银/铜之间的对局，低段位抓不到数据。
-- **三麻没有 Mortal 评分**：mjai 只收四麻半庄。三麻有总览、段位与段位分走势（逐局清单来自姊妹站点），但没有 Rating、牌效率与逐手复盘。
+- **三麻没有 Mortal 评分**：mjai 只收四麻半庄。三麻有总览（牌效率来自牌谱屋聚合接口）、段位与段位分走势（逐局清单来自姊妹站点），但没有 Rating 与逐手复盘。
 - **评分不跨模型版本比较**：rating 的量纲由 Q 值偏差缩放得到，没有跨版本校准。
 - **判定在服务端**：验证码（现为 Cloudflare Turnstile，2026-12 前是 hCaptcha）由 mjai 服务端校验，绕不过去；免费的全自动路径实测不存在（直连提交 403、纯等待不放行、无自动化标记的独立浏览器也不放行）。要么代解，要么 `--manual` 人工点。
 
 ## 八、自查判定的分级
 
-门控：一致率方差必须在变点后显著下降（`p < 0.05` 且方差比 > 1.2），否则一律判「自然进步 / 性质不明」。门控通过后，四个维度的 p 值用 Fisher 合并，**按合并 p 分级**：
+门控：一致率方差必须在变点后显著下降（`p < 0.05` 且方差比 > 1.3），否则一律判「自然进步 / 性质不明」。门控通过后，四个维度的 p 值用 Fisher 合并，**按合并 p 分级**：
 
 | 合并 p | 结论 |
 |---|---|

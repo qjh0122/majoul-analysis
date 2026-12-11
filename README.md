@@ -47,7 +47,7 @@ cp .env.example .env      # 填 SAPK_PLAYER_ID 与 YESCAPTCHA_KEY
 python -m majoul sync     # 抓取 → 评分 → 回填 → 出报表 → 对账
 ```
 
-`sync` 串起 `crawl → batch → reports → decisions → baseline → dataset → report → audit`；中断后重跑同一条命令就能续上。只想补评分、不重新抓取，加 `--no-crawl`。换人跑不用改 `.env`：`python -m majoul sync --player-id <ID> --modes 9`。各步细节与排错见 [docs/runbook.md](docs/runbook.md)。
+`sync` 串起 `crawl → batch → 单遍回填（reports + decisions）→ dataset → report → audit`；中断后重跑同一条命令就能续上。只想补评分、不重新抓取，加 `--no-crawl`。换人跑不用改 `.env`：`python -m majoul sync --player-id <ID> --modes 9`。各步细节与排错见 [docs/runbook.md](docs/runbook.md)。
 
 三麻另跑两条，先抓逐局清单再生成数据集：
 
