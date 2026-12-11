@@ -106,3 +106,27 @@ def test_no_local_secrets_in_tracked_files() -> None:
                 if secret in line:
                     hits.append(f"{rel}:{lineno} 命中敏感标识 {_mask(secret)}")
     assert not hits, "检测到个人隐私/密钥残留，禁止提交：\n" + "\n".join(hits[:20])
+
+
+def test_no_local_secrets_in_commit_messages() -> None:
+    """当前分支全部提交消息中不能出现本地真实账号 ID、昵称或 API Key。"""
+    secrets = _local_secrets()
+    if not secrets:
+        pytest.skip("本地无私有配置/数据，跳过提交消息扫描")
+
+    raw = subprocess.check_output(
+        ["git", "log", "HEAD", "--format=%h%x1f%B%x1e"],
+        cwd=str(ROOT),
+        text=True,
+        encoding="utf-8",
+    )
+    hits: list[str] = []
+    for record in raw.split("\x1e"):
+        record = record.strip()
+        if not record or "\x1f" not in record:
+            continue
+        sha, body = record.split("\x1f", 1)
+        for secret in secrets:
+            if secret in body:
+                hits.append(f"commit {sha} 提交消息命中敏感标识 {_mask(secret)}")
+    assert not hits, "检测到提交消息含个人隐私/密钥残留：\n" + "\n".join(hits[:20])
