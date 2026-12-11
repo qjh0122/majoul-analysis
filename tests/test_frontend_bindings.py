@@ -39,3 +39,10 @@ def test_required_nodes_cover_the_tabs_and_table() -> None:
     line = next(l for l in src.splitlines() if "REQUIRED_NODES =" in l)
     for node in ("statTabs", "statPanels", "gamesTable", "mobileNav"):
         assert f'"{node}"' in line, f"REQUIRED_NODES 缺少 {node}"
+
+
+def test_offline_boot_binds_tips() -> None:
+    """离线 report.html 走 window.__DATASET__ 分支，进入前必须已绑定 initTips()。"""
+    src = MAIN.read_text(encoding="utf-8")
+    boot = src[src.index("export async function boot()") :]
+    assert boot.index("initTips()") < boot.index("window.__DATASET__")

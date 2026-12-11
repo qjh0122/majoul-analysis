@@ -575,12 +575,12 @@ html, body {
 @media (max-width: 860px) {
   .sidebar { display: none; }
   .mobile-nav {
-    display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;
+    display: flex; gap: 3px;
     position: sticky; top: 0; z-index: 20;
     padding: 8px 0 10px; margin-bottom: 4px;
     background: var(--bg); border-bottom: 1px solid var(--border);
   }
-  .mobile-nav .nav-item { text-align: center; padding: 8px 2px; font-size: 12px; }
+  .mobile-nav .nav-item { flex: 1; text-align: center; padding: 8px 2px; font-size: 12px; }
   .main { padding: 14px; }
   .recent-row { grid-template-columns: 82px 48px 40px 68px 1fr; }
   .recent-row > :nth-child(6) { display: none; }
@@ -614,7 +614,7 @@ html, body {
   font-size: 11.5px; line-height: 1.6; text-align: left; white-space: normal;
   pointer-events: none;
 }
-.tip-body b { font-weight: 600; color: var(--text-1); }
+.tip-body b { font-weight: 600; color: var(--text); }
 .tip-body code { font-size: 11px; }
 .tip:hover .tip-body, .tip-mark[aria-expanded="true"] + .tip-body { display: block; }
 @media (max-width: 860px) {

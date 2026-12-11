@@ -153,7 +153,7 @@ def test_chased_counts_only_after_self_reach():
         {"type": "end_kyoku"},
     )
     got = reports.derive(doc)
-    assert got["reach_chased"] == 2
+    assert got["reach_chased"] == 1
     assert got["reach_chase"] == 0
 
 
@@ -363,3 +363,49 @@ def test_ura_handles_double_ron():
     assert got["ura_win"] == 1
     # 本人那条里宝是 3m→4m，手牌手握 4m，应命中；若误取 [0]（1m→2m）则不中
     assert got["ura_hit"] == 1
+
+
+def test_daiminkan_counts_as_furo():
+    doc = {
+        "player_id": 0,
+        "mjai_log": [
+            {"type": "start_kyoku"},
+            {"type": "daiminkan", "actor": 0, "target": 1},
+            {"type": "hora", "actor": 0, "target": 2, "deltas": [3900, 0, -3900, 0]},
+            {"type": "end_kyoku"},
+        ],
+    }
+    got = reports.derive(doc)
+    assert got["furo"] == 1
+    assert got["furo_hands"] == 1
+    assert got["furo_agari"] == 1
+
+
+def test_double_ron_counts_once_per_kyoku():
+    doc = {
+        "player_id": 0,
+        "mjai_log": [
+            {"type": "start_kyoku"},
+            {"type": "reach_accepted", "actor": 0},
+            {"type": "hora", "actor": 1, "target": 0, "deltas": [-3900, 3900, 0, 0]},
+            {"type": "hora", "actor": 2, "target": 0, "deltas": [-5200, 0, 5200, 0]},
+            {"type": "end_kyoku"},
+        ],
+    }
+    got = reports.derive(doc)
+    assert got["reach_houjuu"] == 1
+    assert got["houjuu_reach"] == 1
+    assert got["reach_expense"] == 9100
+
+
+def test_prior_reach_does_not_count_as_chased():
+    """别人先立、本人后立直且无人再追立时，不算被追立。"""
+    doc = _log(
+        {"type": "start_kyoku"},
+        {"type": "reach_accepted", "actor": 1},
+        {"type": "reach_accepted", "actor": 0},
+        {"type": "end_kyoku"},
+    )
+    got = reports.derive(doc)
+    assert got["reach_chased"] == 0
+    assert got["reach_chase"] == 1

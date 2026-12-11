@@ -194,30 +194,26 @@ export function renderRankTrend(rows) {
     prevT = t;
   }
 
-  // 断点处插入 null，把折线与置信带一起切开
-  const line = [];
-  const bandLo = [];
-  const bandHi = [];
+  // 断点处插入 gap 槽位，横轴、折线、置信带与 tooltip 全部按 slots 对齐，
+  // 避免只往系列里塞 null 导致断档之后坐标左移、尾部被截断
+  const slots = [];
   points.forEach((p) => {
-    if (p.brk) {
-      line.push(null);
-      bandLo.push(null);
-      bandHi.push(null);
-    }
-    line.push(p.mean);
-    bandLo.push(p.lo);
-    bandHi.push(+(p.hi - p.lo).toFixed(3));
+    if (p.brk) slots.push({ gap: true, date: "" });
+    slots.push(p);
   });
 
-  const cats = points.map((p) => p.date);
+  const line = slots.map((s) => (s.gap ? null : s.mean));
+  const bandLo = slots.map((s) => (s.gap ? null : s.lo));
+  const bandHi = slots.map((s) => (s.gap ? null : +(s.hi - s.lo).toFixed(3)));
+  const cats = slots.map((s) => s.date);
   const total = asc.length;
-  const tickStep = Math.max(1, Math.ceil(points.length / 6));
+  const tickStep = Math.max(1, Math.ceil(slots.length / 6));
 
   // 刻度按局序等距取点，标签写该局的月份；同一月份重复出现时留空，避免出现两个「25-03」
   const tickLabels = [];
   let lastMonth = "";
-  points.forEach((p, i) => {
-    if (i % tickStep !== 0) {
+  slots.forEach((p, i) => {
+    if (p.gap || i % tickStep !== 0) {
       tickLabels.push("");
       return;
     }
@@ -230,9 +226,11 @@ export function renderRankTrend(rows) {
     tickLabels.push(month);
   });
   // 末位强制标一次：否则右侧稀疏期完全没有刻度，看不出数据打到了什么时候
-  const tail = points.length - 1;
-  const tailMonth = points[tail].date.slice(2, 7);
-  if (tickLabels[tail] === "" && tailMonth !== lastMonth) tickLabels[tail] = tailMonth;
+  const tail = slots.length - 1;
+  if (tail >= 0 && !slots[tail].gap) {
+    const tailMonth = slots[tail].date.slice(2, 7);
+    if (tickLabels[tail] === "" && tailMonth !== lastMonth) tickLabels[tail] = tailMonth;
+  }
 
   const last = points[points.length - 1];
 
@@ -242,8 +240,8 @@ export function renderRankTrend(rows) {
       tooltip: {
         trigger: "axis",
         formatter: (ps) => {
-          const p = points[ps[0].dataIndex];
-          if (!p) return "";
+          const p = slots[ps[0].dataIndex];
+          if (!p || p.gap) return "";
           return [
             `第 ${p.i} 局 · ${p.date.slice(0, 10)}`,
             `近 ${RANK_WINDOW} 局均位 <b>${p.mean.toFixed(2)}</b>`,

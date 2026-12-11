@@ -193,10 +193,12 @@ def audit(data_dir: Path = DATA_ROOT, dataset: Path | None = None) -> Report:
     if not rep.errors:
         rep.fact(f"dataset {len(games)} 局逐字段与源一致，pt/danScore 公式复算 ✓")
 
-    # 基准表覆盖当前用到全部段位代码
+    # 基准表覆盖当前用到全部四麻南场房间与段位（牌谱屋 DATA 页只提供四麻南场，不含东场）
     baseline = payload.get("baseline") or {}
     rooms = baseline.get("rooms") or {}
     for room in {g["room"] for g in games}:
+        if room.endswith(" East"):
+            continue
         if room not in rooms:
             rep.error(f"基准表缺房间 {room}")
     for dan in {g["dan"] for g in games if g.get("dan")}:

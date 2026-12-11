@@ -119,13 +119,13 @@ def level_of(level_id: int) -> dict:
     """20302 → 杰2 / 满点 1400。``id // 10000`` 是 1 四麻、2 三麻，这里只取段位。"""
     real = level_id % 10000
     major, minor = real // 100, real % 100
-    if not 1 <= major <= 6 or not 1 <= minor <= 3:
+    valid_minor = minor >= 1 if major == 6 else 1 <= minor <= 3
+    if not 1 <= major <= 6 or not valid_minor:
         return {"label": str(level_id), "score": 0, "max": 0, "id": level_id}
-    index = (major - 1) * 3 + minor - 1
     return {
         "label": f"{LEVEL_NAMES[major - 1]}{minor}",
         "score": 0,
-        "max": MAX_POINTS[index],
+        "max": max_point(major, minor),
         "id": level_id,
     }
 
@@ -139,7 +139,8 @@ def _parts_from_label(label: str) -> tuple[int, int] | None:
         minor = int(label[1:])
     except ValueError:
         return None
-    return (major, minor) if major and 1 <= minor <= 3 else None
+    valid_minor = minor >= 1 if major == 6 else 1 <= minor <= 3
+    return (major, minor) if major and valid_minor else None
 
 
 def _room_payload(mode: str, stats: dict, ext: dict) -> dict:
@@ -259,6 +260,7 @@ def _segments(games: list[dict]) -> list[dict]:
                 "dropPoint": seg["dropPoint"],
                 "points": seg["points"],
                 "dates": seg["dates"],
+                "_uuids": seg.get("uuids") or [],
                 "games": seg["games"],
                 "rooms": seg["rooms"],
                 "endPoint": seg["endPoint"],
@@ -267,7 +269,11 @@ def _segments(games: list[dict]) -> list[dict]:
     return out
 
 
-def _align_tail(segments: list[dict], target: float | None) -> float | None:
+def _align_tail(
+    segments: list[dict],
+    target: float | None,
+    games: list[dict] | None = None,
+) -> float | None:
     """把最后一段的末端对齐到牌谱屋聚合值，残差按段内局数匀摊。
 
     逐局 pt 是按公式反推的，个别局会差几分；不清零的话，走势图末端和同一页
@@ -288,6 +294,15 @@ def _align_tail(segments: list[dict], target: float | None) -> float | None:
     step = drift / n
     last["points"] = [points[0]] + [round(points[i] + step * i, 1) for i in range(1, n + 1)]
     last["endPoint"] = last["points"][-1]
+    if games and last.get("_uuids"):
+        updated = {
+            uid: last["points"][i]
+            for i, uid in enumerate(last["_uuids"])
+            if i > 0 and uid and i < len(last["points"])
+        }
+        for g in games:
+            if g.get("uuid") in updated:
+                g["danScore"] = updated[g["uuid"]]
     return drift
 
 
@@ -324,12 +339,14 @@ def build(
 
         tail_room = games[0]["room"]
         target = (rooms.get(tail_room, {}).get("level") or {}).get("score")
-        if (drift := _align_tail(segments, target)) is not None and abs(drift) >= 0.5:
+        if (drift := _align_tail(segments, target, games=games)) is not None and abs(drift) >= 0.5:
             print(
                 f"  末端对齐：推算 {round(segments[-1]['endPoint'] - drift)} → 聚合 {target}"
                 f"（残差 {drift:+.0f} 分摊到 {segments[-1]['games']} 局）",
                 flush=True,
             )
+    for seg in segments:
+        seg.pop("_uuids", None)
 
     total = sum(r["count"] for r in rooms.values())
     default = max(rooms.items(), key=lambda kv: kv[1]["count"])[0]

@@ -133,11 +133,18 @@ def _watch(procs, todo_ids: set[str], data_dir: Path) -> None:
                 flush=True,
             )
     finally:
-        # Ctrl-C 时子进程是独立进程，不会跟着退出。不 terminate 的话，
-        # 它们会继续占着浏览器和代解额度跑完手里的那一批。
+        # Ctrl-C 时子进程是独立进程，不会跟着退出。不 terminate + wait 的话，
+        # 它们会继续占着浏览器和代解额度，Windows 下还会锁住分片文件导致 merge 失败。
         for _, _, proc in procs:
             if proc.poll() is None:
                 proc.terminate()
+        for _, _, proc in procs:
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 def _rounds(
@@ -150,17 +157,21 @@ def _rounds(
     gap: float,
 ) -> int:
     data_dir = settings.data_dir
-    remaining: list[dict] = []
+    done0 = done_uuids(data_dir)
+    # --limit 是「本次最多评多少局」的总上限，在轮次外锁定目标集合；
+    # 否则多轮重试会每轮各切 limit 局，实际跑掉 rounds × limit 局。
+    pool = sorted(
+        (r for r in paipu if r["uuid"] not in done0),
+        key=lambda r: r["start_time"],
+        reverse=True,
+    )
+    if limit:
+        pool = pool[:limit]
+    remaining: list[dict] = list(pool)
 
     for rnd in range(1, max(1, rounds) + 1):
         done = done_uuids(data_dir)
-        todo = sorted(
-            (r for r in paipu if r["uuid"] not in done),
-            key=lambda r: r["start_time"],
-            reverse=True,
-        )
-        if limit:
-            todo = todo[:limit]
+        todo = [r for r in pool if r["uuid"] not in done]
 
         print(f"\n===== 第 {rnd}/{rounds} 轮 =====")
         print(f"总 {len(paipu)}  已完成 {len(done)}  本轮待跑 {len(todo)}", flush=True)
@@ -173,8 +184,9 @@ def _rounds(
         _watch(procs, {r["uuid"] for r in todo}, data_dir)
 
         merge(data_dir)
-        remaining = [r for r in paipu if r["uuid"] not in done_uuids(data_dir)]
-        print(f"  本轮结束：累计 {len(done_uuids(data_dir))} 局，仍缺 {len(remaining)} 局", flush=True)
+        done_after = done_uuids(data_dir)
+        remaining = [r for r in pool if r["uuid"] not in done_after]
+        print(f"  本轮结束：累计 {len(done_after)} 局，本批仍缺 {len(remaining)} 局", flush=True)
 
         if not remaining:
             print("\n全部对局已分析完成")

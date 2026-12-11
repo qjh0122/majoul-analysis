@@ -161,7 +161,7 @@ export const roomName = (g) => state.rooms[g.room] || g.room || "未知";
 // 段位代码 → 牌谱屋的 level 数值（豪1=1 … 豪3=3、圣1=4 … 圣3=6）。
 // 安定段位的 result 用的是同一套刻度，比较两者才能判断「高于/低于当前段位」。
 
-export const DAN_LEVEL_BASE = { Ms: 0, St: 3 };
+export const DAN_LEVEL_BASE = { Cl: -6, Ex: -3, Ms: 0, St: 3 };
 
 export const danToLevel = (dan) => {
   if (!dan || dan.length < 3) return null;

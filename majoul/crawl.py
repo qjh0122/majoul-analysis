@@ -49,6 +49,7 @@ ROOM_NAMES = {
     "Thr": "Throne",
     "Jad": "Jade",
     "Gld": "Gold",
+    "Thr E": "Throne East",
     "Gld E": "Gold East",
     "Jad E": "Jade East",
 }
@@ -323,10 +324,16 @@ def run(
         for modes_group, path in ((four, settings.paipu_list), (three, settings.paipu_list_3p)):
             if not modes_group:
                 continue
-            records: dict[str, dict] = {}
+            saved_count = 0
             for mode in modes_group:
-                records.update(scrape_mode(driver, settings, mode, timeout))
-            total += save_records(path, records)
+                try:
+                    part = scrape_mode(driver, settings, mode, timeout)
+                except CrawlError as exc:
+                    print(f"  ⚠ 模式 {mode} 跳过：{exc}", flush=True)
+                    continue
+                if part:
+                    saved_count = save_records(path, part)
+            total += saved_count
     finally:
         close_quietly(driver)
 

@@ -128,8 +128,10 @@ def main() -> int:
         if stable_window["label"] == stable_all["label"]:
             print("FAIL 安定段位没有按筛选重算（与全量相同）")
             return 1
-        if "100 局" not in stable_window["note"]:
-            print(f"FAIL 段位走势没有跟着筛选（note: {stable_window['note']}）")
+        if stable_window["note"] != stable_all["chartNote"][: len(stable_window["note"])]:
+            print(
+                f"FAIL 段位走势应固定用全量（全量: {stable_all['chartNote']}，筛选后: {stable_window['note']}）"
+            )
             return 1
 
         # 巡目图：诊断页里新增的一张，依赖 dataset 的 games[].junme

@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import argparse
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import audit, batch, crawl, dataset, datasets, decisions, report, reports
+from . import audit, batch, crawl, dataset, datasets, decisions, fetchcache, report, reports
 from .config import WEB_DIR, Settings
 
 # 缺分对局在末尾最多列出多少条，避免刷屏
@@ -43,6 +44,92 @@ def _missing(data_dir: Path) -> list[dict]:
     return [row for row in paipu if row["uuid"] not in done]
 
 
+def _backfill(data_dir: Path, *, workers: int = 4) -> None:
+    """单遍下载静态报告 JSON，同时回填牌效率、逐手偏离与巡目统计。
+
+    以前 reports 与 decisions 分两趟跑，受 60 条缓存上限影响，超过 60 局时
+    第二趟命中率为 0%；合并成单遍后每局只下载一次，且每 50 局落盘、不驻留内存。
+    """
+    results = reports.read_csv(data_dir / "mortal_results.csv")
+    if not results:
+        print("  没有评分记录，跳过回填", flush=True)
+        return
+
+    out_stats = data_dir / "mortal_stats.csv"
+    out_dec = data_dir / "mortal_decisions.csv"
+    out_junme = data_dir / "mortal_junme.csv"
+
+    existing_stats = reports.read_csv(out_stats)
+    done_stats = reports.done_uuids(out_stats)
+    if existing_stats and not done_stats:
+        out_stats.unlink()
+        print("  统计表 schema 已更新，全量重取", flush=True)
+    done_dec = {row["uuid"] for row in decisions.read_csv(out_dec)}
+
+    todo = [
+        r for r in results
+        if (r["uuid"] not in done_stats or r["uuid"] not in done_dec)
+        and reports.report_json_url(r.get("report_url"))
+    ]
+    print(
+        f"  总评分 {len(results)}  牌效率已取 {len(done_stats)}  逐手已取 {len(done_dec)}  "
+        f"本次待取 {len(todo)}",
+        flush=True,
+    )
+    if not todo:
+        return
+
+    def work(row: dict) -> tuple[str, dict | None, dict | None]:
+        uid = row["uuid"]
+        url = reports.report_json_url(row.get("report_url"))
+        doc = fetchcache.download(reports._session(), url) if url else None
+        if not doc:
+            return uid, None, None
+        st = ({**s, "uuid": uid} if (s := reports.derive(doc)) else None) if uid not in done_stats else None
+        dc = decisions.derive(doc) if uid not in done_dec else None
+        return uid, st, dc
+
+    buf_stats: list[dict] = []
+    buf_dec: list[dict] = []
+    buf_junme: list[dict] = []
+    ok_stats = ok_dec = 0
+
+    def flush() -> None:
+        if buf_stats:
+            reports.append_rows(out_stats, buf_stats)
+            buf_stats.clear()
+        if buf_dec:
+            decisions.append_rows(out_dec, decisions.FIELDS, buf_dec)
+            buf_dec.clear()
+        if buf_junme:
+            decisions.append_rows(out_junme, decisions.JUNME_FIELDS, buf_junme)
+            buf_junme.clear()
+
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            for n, (uid, st, dc) in enumerate(pool.map(work, todo), 1):
+                if st:
+                    buf_stats.append(st)
+                    ok_stats += 1
+                if dc is not None:
+                    devs = dc["deviations"]
+                    if devs:
+                        buf_dec.extend({**d, "uuid": uid} for d in devs)
+                    else:
+                        buf_dec.append({f: "" for f in decisions.FIELDS} | {"uuid": uid, "junme": -1})
+                    buf_junme.extend(
+                        {"uuid": uid, "junme": j, "decisions": d, "deviations": v}
+                        for j, d, v in dc["junme"]
+                    )
+                    ok_dec += 1
+                if n % 50 == 0:
+                    flush()
+        flush()
+    finally:
+        fetchcache.clear()
+    print(f"  回填完成：牌效率 +{ok_stats} 局，逐手 +{ok_dec} 局", flush=True)
+
+
 def run(
     settings: Settings,
     *,
@@ -57,7 +144,7 @@ def run(
 ) -> int:
     data_dir = settings.data_dir
     started_all = time.time()
-    total_steps = 6
+    total_steps = 5
 
     # ── 1 抓取 ──
     started = _step(1, total_steps, "抓取牌谱清单")
@@ -78,23 +165,18 @@ def run(
         print("  没有待评分的对局", flush=True)
     print(f"  用时 {_elapsed(started)}", flush=True)
 
-    # ── 3 牌效率回填（不花钱，只读静态报告 JSON）──
-    started = _step(3, total_steps, "回填牌效率统计")
-    reports.run(data_dir, workers=workers)
+    # ── 3 单遍回填：牌效率 + 逐手偏离 + 巡目（不花钱，每局只下载一次报告 JSON）──
+    started = _step(3, total_steps, "回填牌效率与逐手偏离")
+    _backfill(data_dir, workers=workers)
     print(f"  用时 {_elapsed(started)}", flush=True)
 
-    # ── 4 逐手偏离 ──
-    started = _step(4, total_steps, "回填逐手偏离")
-    decisions.run(data_dir, workers=workers)
-    print(f"  用时 {_elapsed(started)}", flush=True)
-
-    # ── 5 生成 dataset ──
-    started = _step(5, total_steps, "生成 dataset.json")
+    # ── 4 生成 dataset ──
+    started = _step(4, total_steps, "生成 dataset.json")
     built = dataset.run(settings, out=out or dataset.DEFAULT_OUT)
     print(f"  用时 {_elapsed(started)}", flush=True)
 
-    # ── 6 打包单文件报表 ──
-    started = _step(6, total_steps, "打包 report.html")
+    # ── 5 打包单文件报表 ──
+    started = _step(5, total_steps, "打包 report.html")
     # 多份数据集时更新切换索引；只有一份时这一步会自动删掉旧索引
     index = datasets.write(WEB_DIR)
     if index:

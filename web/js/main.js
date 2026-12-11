@@ -670,6 +670,7 @@ export async function boot() {
   }
 
   try {
+    initTips();
     // report.html 把数据集内联进页面，此时没有可切换的第二份
     if (window.__DATASET__) {
       applyDataset(window.__DATASET__);

@@ -31,6 +31,7 @@ ROOM_LABEL = {
     "Throne": "王座间",
     "Jade": "玉之间",
     "Gold": "金之间",
+    "Throne East": "王座间（东）",
     "Jade East": "玉之间（东）",
     "Gold East": "金之间（东）",
 }

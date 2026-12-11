@@ -320,7 +320,7 @@ export function renderBaseline(rows) {
     })
     .join("");
 
-  if (hint) hint.textContent = `${state.rooms[room] || room} · ${dan}`;
+  if (hint) hint.textContent = `${state.rooms[room] || room} · ${danLabel(dan)}`;
   if (note) {
     // 基准来源、为什么只取单一房间、样本量级的警告都在标题的 ? 里
     note.textContent =
@@ -1012,12 +1012,22 @@ function threeAll(data) {
     return w ? s / w : null;
   };
 
+  const SUM_KEYS = new Set(["W立直", "役满", "放铳至立直", "放铳至副露"]);
+  const MAX_KEYS = new Set(["最大累计番数"]);
+  const keys = new Set(rooms.flatMap((r) => Object.keys(r.extended || {})));
   const extended = {};
-  for (const r of rooms) {
-    for (const k of Object.keys(r.extended || {})) {
+  for (const k of keys) {
+    if (SUM_KEYS.has(k)) {
+      const vals = rooms.map((r) => r.extended?.[k]).filter((v) => v != null);
+      extended[k] = vals.length ? vals.reduce((a, b) => a + b, 0) : null;
+    } else if (MAX_KEYS.has(k)) {
+      const vals = rooms.map((r) => r.extended?.[k]).filter((v) => v != null);
+      extended[k] = vals.length ? Math.max(...vals) : null;
+    } else {
       extended[k] = weighted((x) => x.extended?.[k] ?? null);
     }
   }
+  const negativeRate = weighted((r) => r.negativeRate ?? null);
 
   let rankRates;
   let avgRank;
@@ -1030,7 +1040,7 @@ function threeAll(data) {
     avgRank = weighted((r) => r.avgRank ?? null);
   }
 
-  const latest = [...games].sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0];
+  const latest = [...games].sort((a, b) => (a.startTime < b.startTime ? 1 : a.startTime > b.startTime ? -1 : 0))[0];
   const cur = (latest && data.rooms?.[latest.room]) || rooms[0];
   const top = rooms.reduce(
     (a, r) => ((r.maxLevel?.id || 0) > (a?.maxLevel?.id || 0) ? r : a),
@@ -1043,11 +1053,14 @@ function threeAll(data) {
     count,
     avgRank,
     rankRates,
+    negativeRate,
     level: cur?.level || {},
     maxLevel: top?.maxLevel || {},
     extended,
     stable: null,
     isAll: true,
+    roomCount: rooms.length,
+    fromGames: games.length > 0,
   };
 }
 
@@ -1209,7 +1222,9 @@ export function renderThree(data, room) {
       label: "对局数",
       value: String(n),
       unit: "局",
-      foot: t.isAll ? "两房间合计 · 逐局清单" : `${t.roomLabel} · 牌谱屋收录`,
+      foot: t.isAll
+        ? `${t.roomCount} 房间合计 · ${t.fromGames ? "逐局清单" : "聚合加权"}`
+        : `${t.roomLabel} · 牌谱屋收录`,
     },
     {
       label: "平均顺位",

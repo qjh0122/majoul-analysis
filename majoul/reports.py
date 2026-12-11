@@ -209,6 +209,8 @@ def derive_detail(doc: dict) -> dict:
             "honba": honba,
             "reach_by": set(),       # 已立直成立的座位
             "self_reach": False,
+            "self_chased": False,    # 本小局是否已被追立（多家追立只计 1 局）
+            "self_houjuu": False,    # 本小局是否已放铳（一炮双响局级指标只计 1 局）
             "self_furo": False,
             "furo_by": set(),        # 已副露的座位
             "self_reach_junme": 0,
@@ -243,10 +245,11 @@ def derive_detail(doc: dict) -> dict:
                         out["reach_chase"] += 1
                     else:
                         out["reach_first"] += 1
-                elif st["self_reach"]:
+                elif st["self_reach"] and not st["self_chased"]:
+                    st["self_chased"] = True
                     out["reach_chased"] += 1
                 st["reach_by"].add(actor)
-        elif kind in ("chi", "pon", "kan", "kakan"):
+        elif kind in ("chi", "pon", "daiminkan", "kakan"):
             # 暗杠 ankan 不在其中：门清手牌仍是门清，牌谱屋也归在杠而非副露
             if actor == seat:
                 st["self_furo"] = True
@@ -266,13 +269,16 @@ def derive_detail(doc: dict) -> dict:
                     out["furo_agari"] += 1
             elif target == seat:
                 if st["self_reach"]:
-                    out["reach_houjuu"] += 1
                     out["reach_expense"] += abs(mine)
-                    out["houjuu_reach"] += 1
-                elif st["self_furo"]:
-                    out["houjuu_furo"] += 1
-                if st["self_furo"]:
-                    out["furo_houjuu"] += 1
+                if not st["self_houjuu"]:
+                    st["self_houjuu"] = True
+                    if st["self_reach"]:
+                        out["reach_houjuu"] += 1
+                        out["houjuu_reach"] += 1
+                    elif st["self_furo"]:
+                        out["houjuu_furo"] += 1
+                    if st["self_furo"]:
+                        out["furo_houjuu"] += 1
                 # 放铳至：按和牌家当时的状态归类，三者互斥
                 if actor in st["reach_by"]:
                     out["houjuu_to_reach"] += 1
@@ -342,7 +348,7 @@ def derive(doc: dict) -> dict | None:
                 houjuu_points += deltas[seat] if len(deltas) == 4 else 0
         elif kind == "ryukyoku":
             ryukyoku += 1
-        elif kind in ("chi", "pon", "kan", "kakan"):
+        elif kind in ("chi", "pon", "daiminkan", "kakan"):
             # 副露只算开门的鸣牌。暗杠（ankan）手牌仍是门清，不计入——
             # 牌谱屋口径里它归在杠而不是副露，混进来会把门清打法误判成副露打法。
             if event.get("actor") == seat:

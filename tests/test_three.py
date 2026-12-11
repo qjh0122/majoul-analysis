@@ -138,3 +138,34 @@ def test_tail_alignment_is_a_noop_when_already_aligned() -> None:
     segments = [{"points": [1400.0, 1800.0], "endPoint": 1800.0, "games": 1}]
     assert three._align_tail(segments, 1800) == 0.0
     assert segments[0]["points"] == [1400.0, 1800.0]
+
+
+def test_level_of_handles_konten() -> None:
+    from majoul import three
+
+    lv = three.level_of(20601)
+    assert lv["label"] == "魂1"
+    assert lv["max"] == 2000
+    assert three.level_of(20610)["label"] == "魂10"
+    assert three._parts_from_label("魂1") == (6, 1)
+
+
+def test_tail_alignment_updates_game_dan_scores() -> None:
+    from majoul import three
+
+    games = [
+        {"uuid": "u3", "danScore": 1900.0},
+        {"uuid": "u2", "danScore": 1420.0},
+        {"uuid": "u1", "danScore": 1200.0},
+    ]
+    segments = [
+        {
+            "points": [1400.0, 1200.0, 1420.0, 1900.0],
+            "_uuids": [None, "u1", "u2", "u3"],
+            "endPoint": 1900.0,
+            "games": 3,
+        }
+    ]
+    three._align_tail(segments, 1800, games=games)
+    by_id = {g["uuid"]: g["danScore"] for g in games}
+    assert by_id == {"u1": 1166.7, "u2": 1353.3, "u3": 1800.0}

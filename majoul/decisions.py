@@ -52,7 +52,7 @@ def action_text(action: dict) -> str:
     kind = action.get("type") or "-"
     pai = action.get("pai") or ""
     names = {
-        "dahai": "打", "pon": "碰", "chi": "吃", "kan": "杠",
+        "dahai": "打", "pon": "碰", "chi": "吃", "daiminkan": "大明杠",
         "ankan": "暗杠", "kakan": "加杠", "reach": "立直",
         "tsumo": "自摸", "hora": "和了", "ryukyoku": "流局", "none": "过",
     }
@@ -119,6 +119,18 @@ def read_csv(path: Path) -> list[dict]:
         return []
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         return [row for row in csv.DictReader(handle) if row.get("uuid")]
+
+
+def append_rows(path: Path, fields: list[str], data: list[dict]) -> None:
+    if not data:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists() or path.stat().st_size == 0
+    with path.open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        if new:
+            writer.writeheader()
+        writer.writerows(data)
 
 
 def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = False) -> int:
