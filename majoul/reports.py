@@ -63,7 +63,8 @@ BASE_FIELDS = [
 DETAIL_FIELDS = [
     "seat",                 # 本人座位 0-3；坐席顺位按它分组
     "reach_agari",          # 立直和牌局数
-    "reach_houjuu",         # 立直放铳局数
+    "reach_houjuu",         # 立直成立后放铳局数（非瞬间放铳）
+    "reach_declare_houjuu", # 立直宣言牌瞬间放铳局数（reach 后未 reach_accepted 即被 ron）
     "reach_ryukyoku",       # 立直流局局数
     "reach_first",          # 先制立直局数（立直时场上无人立直）
     "reach_chase",          # 追立局数（本人立直时已有人立直）
@@ -74,6 +75,7 @@ DETAIL_FIELDS = [
     "agari_junme_sum",      # 和牌巡目合计
     "agari_reach",          # 和牌时本人立直的局数
     "agari_furo",           # 和牌时本人副露的局数
+    "houjuu_hands",         # 放铳的小局数（一炮双响计 1 局；houjuu 保留事件次数供平均铳点用）
     "houjuu_reach",         # 放铳时本人立直的局数
     "houjuu_furo",          # 放铳时本人副露的局数
     "houjuu_to_reach",      # 放铳至立直家的局数
@@ -209,16 +211,35 @@ def derive_detail(doc: dict) -> dict:
             "honba": honba,
             "reach_by": set(),       # 已立直成立的座位
             "self_reach": False,
+            "self_reach_declared": False,  # 本人已宣告立直但尚未 reach_accepted
             "self_chased": False,    # 本小局是否已被追立（多家追立只计 1 局）
             "self_houjuu": False,    # 本小局是否已放铳（一炮双响局级指标只计 1 局）
+            # 本小局放铳对手最高状态等级（优先级：3 立直 > 2 副露 > 1 默听，0 未放铳）
+            "houjuu_kind": 0,
+            "ended": False,          # 防止异常日志重复 end_kyoku 重复结算
             "self_furo": False,
             "furo_by": set(),        # 已副露的座位
             "self_reach_junme": 0,
         }
 
+    def flush_kyoku() -> None:
+        if not st or st["ended"]:
+            return
+        st["ended"] = True
+        # 立直巡目与放铳局数/对象分类均在局末只结算一次。
+        if st["self_reach"]:
+            out["reach_junme_sum"] += st["self_reach_junme"]
+        if st["houjuu_kind"] > 0:
+            out["houjuu_hands"] += 1
+            if st["houjuu_kind"] == 3:
+                out["houjuu_to_reach"] += 1
+            elif st["houjuu_kind"] == 2:
+                out["houjuu_to_furo"] += 1
+
     for event in doc.get("mjai_log") or []:
         kind = event.get("type")
         if kind == "start_kyoku":
+            flush_kyoku()
             honba = int(event.get("honba") or 0)
             st = new_kyoku(honba)
             out["max_honba"] = max(out["max_honba"], honba)
@@ -235,11 +256,15 @@ def derive_detail(doc: dict) -> dict:
             # 本人 tsumo 次数与 review.entries[].junme 一致（实测第一小局均为 12）。
             if actor == seat:
                 st["tsumo"] = st.get("tsumo", 0) + 1
+        elif kind == "reach":
+            if actor == seat:
+                st["self_reach_declared"] = True
         elif kind == "reach_accepted":
             if actor in (0, 1, 2, 3):
                 # 先制/追立必须在把本人加入集合之前判断
                 if actor == seat:
                     st["self_reach"] = True
+                    st["self_reach_declared"] = False
                     st["self_reach_junme"] = st.get("tsumo", 0)
                     if st["reach_by"]:
                         out["reach_chase"] += 1
@@ -275,15 +300,17 @@ def derive_detail(doc: dict) -> dict:
                     if st["self_reach"]:
                         out["reach_houjuu"] += 1
                         out["houjuu_reach"] += 1
+                    elif st["self_reach_declared"]:
+                        out["reach_declare_houjuu"] += 1
                     elif st["self_furo"]:
                         out["houjuu_furo"] += 1
                     if st["self_furo"]:
                         out["furo_houjuu"] += 1
-                # 放铳至：按和牌家当时的状态归类，三者互斥
-                if actor in st["reach_by"]:
-                    out["houjuu_to_reach"] += 1
-                elif actor in st["furo_by"]:
-                    out["houjuu_to_furo"] += 1
+                # 放铳至：先在 hora 记最高优先级（立直 3 > 副露 2 > 默听 1），在 end_kyoku 统一结算一次，
+                # 保证一炮双响时 houjuu_to_reach + houjuu_to_furo <= houjuu_hands 且不受事件顺序影响。
+                rank_kind = 3 if actor in st["reach_by"] else (2 if actor in st["furo_by"] else 1)
+                if rank_kind > st["houjuu_kind"]:
+                    st["houjuu_kind"] = rank_kind
             elif actor == target and mine <= -8000:
                 # 别人自摸、本人失点达到满贯，牌谱屋口径的「被炸」
                 out["bombed"] += 1
@@ -294,11 +321,9 @@ def derive_detail(doc: dict) -> dict:
             if st["self_furo"]:
                 out["furo_ryukyoku"] += 1
         elif kind == "end_kyoku":
-            # 立直巡目在局末只结算一次。放在 hora/ryukyoku 里会重复累加
-            # （立直流局先加一次，若同局又有人 ron 再加一次）。
-            if st["self_reach"]:
-                out["reach_junme_sum"] += st["self_reach_junme"]
+            flush_kyoku()
 
+    flush_kyoku()
     return out
 
 

@@ -382,20 +382,69 @@ def test_daiminkan_counts_as_furo():
 
 
 def test_double_ron_counts_once_per_kyoku():
+    """一炮双响：houjuu 保事件次数（平均铳点用），houjuu_hands 保局数，分类按 立直 > 副露 > 默听。"""
     doc = {
         "player_id": 0,
         "mjai_log": [
             {"type": "start_kyoku"},
             {"type": "reach_accepted", "actor": 0},
+            {"type": "reach_accepted", "actor": 2},  # actor 1 默听，actor 2 立直
             {"type": "hora", "actor": 1, "target": 0, "deltas": [-3900, 3900, 0, 0]},
             {"type": "hora", "actor": 2, "target": 0, "deltas": [-5200, 0, 5200, 0]},
             {"type": "end_kyoku"},
         ],
     }
     got = reports.derive(doc)
+    assert got["houjuu"] == 2
+    assert got["houjuu_hands"] == 1
+    assert got["houjuu_points"] == -9100
     assert got["reach_houjuu"] == 1
     assert got["houjuu_reach"] == 1
     assert got["reach_expense"] == 9100
+    # 先默听后立直仍归立直，保证 to_reach + to_furo <= houjuu_hands
+    assert got["houjuu_to_reach"] == 1
+    assert got["houjuu_to_furo"] == 0
+
+
+def test_triple_ron_and_extra_end_kyoku_settle_houjuu_hands_once():
+    """三家和或双响后紧接流局/重复 end_kyoku，houjuu_hands 与分类只结算 1 次。"""
+    doc = {
+        "player_id": 0,
+        "mjai_log": [
+            {"type": "start_kyoku"},
+            {"type": "pon", "actor": 1},
+            {"type": "hora", "actor": 1, "target": 0, "deltas": [-2000, 2000, 0, 0]},
+            {"type": "hora", "actor": 2, "target": 0, "deltas": [-3900, 0, 3900, 0]},
+            {"type": "hora", "actor": 3, "target": 0, "deltas": [-1000, 0, 0, 1000]},
+            {"type": "ryukyoku", "deltas": [0, 0, 0, 0]},
+            {"type": "end_kyoku"},
+            {"type": "end_kyoku"},
+        ],
+    }
+    got = reports.derive(doc)
+    assert got["houjuu"] == 3
+    assert got["houjuu_hands"] == 1
+    assert got["houjuu_to_reach"] == 0
+    assert got["houjuu_to_furo"] == 1
+
+
+def test_reach_declare_houjuu_separated_from_accepted_reach_houjuu():
+    """立直宣言牌瞬间被 ron 记入 reach_declare_houjuu，不混入立直成立后的 reach_houjuu。"""
+    doc = {
+        "player_id": 0,
+        "mjai_log": [
+            {"type": "start_kyoku"},
+            {"type": "reach", "actor": 0},
+            {"type": "dahai", "actor": 0, "pai": "5p"},
+            {"type": "hora", "actor": 1, "target": 0, "deltas": [-5200, 5200, 0, 0]},
+            {"type": "end_kyoku"},
+        ],
+    }
+    got = reports.derive(doc)
+    assert got["reach"] == 0
+    assert got["reach_houjuu"] == 0
+    assert got["reach_declare_houjuu"] == 1
+    assert got["houjuu_hands"] == 1
 
 
 def test_prior_reach_does_not_count_as_chased():

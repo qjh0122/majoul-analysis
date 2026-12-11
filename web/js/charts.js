@@ -60,18 +60,45 @@ export function renderRankChart(rows) {
     return;
   }
 
+  // 各顺位平均终局点（基准 25000 + scoreDelta）
+  const avgScores = [1, 2, 3, 4].map((rk) => {
+    const pts = rows.filter((g) => g.rank === rk && g.scoreDelta != null).map((g) => 25000 + g.scoreDelta);
+    return pts.length ? Math.round(mean(pts)) : null;
+  });
+
   chart.setOption(
     {
-      grid: { ...baseGrid, bottom: 26 },
-      tooltip: { trigger: "axis", valueFormatter: (v) => `${v.toFixed(1)}%` },
+      grid: { ...baseGrid, top: 34, bottom: 26 },
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const item = ps[0];
+          const i = item.dataIndex;
+          const avg = avgScores[i];
+          return `${labels[i]}：<b>${item.value.toFixed(1)}%</b>（${s.counts[i]} 局）` +
+            (avg != null ? `<br/>平均终局点 <b>${fmt.int(avg)}</b>` : "");
+        },
+      },
       xAxis: { type: "category", data: labels, ...axisStyle, splitLine: { show: false } },
       yAxis: { type: "value", ...axisStyle, axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" } },
       series: [
         {
           type: "bar",
-          data: rates.map((v) => ({ value: v, itemStyle: { color: v >= 25 ? "#1f6f5c" : "#8fae9f" } })),
+          data: rates.map((v, i) => ({
+            value: v,
+            avg: avgScores[i],
+            itemStyle: { color: v >= 25 ? "#1f6f5c" : "#8fae9f" },
+          })),
           barWidth: "46%",
-          label: { show: true, position: "top", formatter: ({ value }) => `${value.toFixed(1)}%`, fontSize: 11, color: "#5f5e5a" },
+          label: {
+            show: true,
+            position: "top",
+            formatter: ({ value, data }) =>
+              data.avg != null ? `${value.toFixed(1)}%\n${(data.avg / 1000).toFixed(1)}k` : `${value.toFixed(1)}%`,
+            lineHeight: 14,
+            fontSize: 11,
+            color: "#5f5e5a",
+          },
           markLine: {
             silent: true,
             symbol: "none",
@@ -109,10 +136,28 @@ export function renderThreeRankChart(data, room, preset) {
     return;
   }
 
+  // 三麻各顺位平均终局点：单房间直接读牌谱屋 rankAvgScore；「全部」优先按逐局清单 35000 基准算
+  let avgScores = t.rankAvgScore?.length >= 3 ? t.rankAvgScore.map((v) => (v != null ? Math.round(v) : null)) : [null, null, null];
+  if (t.isAll && data?.games?.length) {
+    avgScores = [1, 2, 3].map((rk) => {
+      const pts = data.games.filter((g) => g.rank === rk && g.scoreDelta != null).map((g) => 35000 + g.scoreDelta);
+      return pts.length ? Math.round(mean(pts)) : null;
+    });
+  }
+
   chart.setOption(
     {
-      grid: { ...baseGrid, bottom: 26 },
-      tooltip: { trigger: "axis", valueFormatter: (v) => `${v.toFixed(1)}%` },
+      grid: { ...baseGrid, top: 34, bottom: 26 },
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const item = ps[0];
+          const i = item.dataIndex;
+          const avg = avgScores[i];
+          return `${item.name}：<b>${item.value.toFixed(1)}%</b>` +
+            (avg != null ? `<br/>平均终局点 <b>${fmt.int(avg)}</b>` : "");
+        },
+      },
       xAxis: { type: "category", data: ["一位", "二位", "三位"], ...axisStyle, splitLine: { show: false } },
       yAxis: { type: "value", ...axisStyle, axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" } },
       series: [
@@ -120,13 +165,16 @@ export function renderThreeRankChart(data, room, preset) {
           type: "bar",
           data: rates.map((v, i) => ({
             value: v * 100,
+            avg: avgScores[i],
             itemStyle: { color: i === 0 ? "#1f6f5c" : i === 2 ? "#c9a227" : "#8fae9f" },
           })),
           barWidth: "40%",
           label: {
             show: true,
             position: "top",
-            formatter: ({ value }) => `${value.toFixed(1)}%`,
+            formatter: ({ value, data }) =>
+              data.avg != null ? `${value.toFixed(1)}%\n${(data.avg / 1000).toFixed(1)}k` : `${value.toFixed(1)}%`,
+            lineHeight: 14,
             fontSize: 11,
             color: "#5f5e5a",
           },
@@ -351,6 +399,36 @@ export function renderRankTrendNote(rows, result) {
 
 /* ------------------------------ 图 3：趋势 ------------------------------ */
 
+// 趋势类图表共用横轴刻度：跨度 ≤ 60 天用 MM-DD，更长用 YY-MM；按目标数抽稀且相邻重复标签留空
+function buildTimeTicks(slots, xData, firstIso, lastIso, maxTicks) {
+  const firstT = firstIso ? new Date(firstIso).getTime() : 0;
+  const lastT = lastIso ? new Date(lastIso).getTime() : 0;
+  const shortSpan = lastT - firstT <= 60 * 864e5;
+  const fmtTick = (v) => (v ? (shortSpan ? v.slice(5, 10) : v.slice(2, 7)) : "");
+  const step = Math.max(1, Math.ceil(slots.length / maxTicks));
+  const labels = [];
+  let lastLbl = "";
+  slots.forEach((s, i) => {
+    if (s.gap || i % step !== 0) {
+      labels.push("");
+      return;
+    }
+    const lbl = fmtTick(xData[i]);
+    if (!lbl || lbl === lastLbl) {
+      labels.push("");
+      return;
+    }
+    lastLbl = lbl;
+    labels.push(lbl);
+  });
+  const tailIdx = slots.length - 1;
+  if (tailIdx >= 0 && !slots[tailIdx].gap) {
+    const tailLbl = fmtTick(xData[tailIdx]);
+    if (labels[tailIdx] === "" && tailLbl && tailLbl !== lastLbl) labels[tailIdx] = tailLbl;
+  }
+  return labels;
+}
+
 export function renderTrend(rows) {
   const chart = ensureChart("chartTrend");
   if (!chart) return;
@@ -486,8 +564,9 @@ export function renderTrend(rows) {
     );
   }
 
-  // 刻度密度按可用宽度取：手机上放 8 个「25-03-05」会挤成一条，只看得到半截日期
-  const tickCount = window.innerWidth < 560 ? 4 : 8;
+  // 刻度密度按可用宽度取：手机上放 8 个会挤成一条；与下方和铳走势共用同一套格式与去重规则
+  const tickCount = window.innerWidth < 560 ? 4 : 6;
+  const tickLabels = buildTimeTicks(slots, xData, dates[0], dates[dates.length - 1], tickCount);
 
   chart.setOption(
     {
@@ -514,17 +593,10 @@ export function renderTrend(rows) {
         data: xData,
         ...axisStyle,
         splitLine: { show: false },
-        // 固定约 8 个刻度并强制标出末位；空槽不参与打标，避免同一日期出现两次。
-        // 刻度必须带到日：间距只有几十局，只标月份会出现连续四个「25-03」。
-        // 末位标签贴着右边界，靠 grid.right 预留出它的宽度，否则会被画布截断。
         axisLabel: {
           ...axisStyle.axisLabel,
-          formatter: (v) => v.slice(2, 10),
-          interval: (index) => {
-            if (slots[index]?.gap) return false;
-            const step = Math.max(1, Math.ceil(slots.length / tickCount));
-            return index % step === 0 || index === slots.length - 1;
-          },
+          interval: (i) => tickLabels[i] !== "",
+          formatter: (v, i) => tickLabels[i] || "",
         },
       },
       yAxis: { type: "value", ...axisStyle, min: yLo, max: yHi },
@@ -561,6 +633,135 @@ export function renderTrend(rows) {
 }
 
 /* ------------------------------ 图 3b：月度对局量 ------------------------------ */
+
+/* ------------------------------ 图 3b：和了率与放铳率走势 ------------------------------ */
+
+export function renderEffTrend(rows) {
+  const chart = ensureChart("chartEffTrend");
+  if (!chart) return;
+  const hint = document.getElementById("effTrendHint");
+  const asc = [...rows].filter((g) => g.kyoku > 0).reverse();
+  const win = state.window > 1 ? state.window : 20;
+
+  if (asc.length < win) {
+    chart.clear();
+    chart.setOption({
+      title: {
+        text: asc.length ? `需至少 ${win} 局牌效率数据（当前 ${asc.length} 局）` : "当前筛选条件下没有牌效率数据",
+        left: "center",
+        top: "middle",
+        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+      },
+    });
+    if (hint) hint.textContent = "";
+    return;
+  }
+
+  const dates = asc.map((g) => g.startTime || "");
+  const slots = [];
+  let prevT = null;
+  asc.forEach((g, i) => {
+    const t = g.startTime ? new Date(g.startTime).getTime() : null;
+    if (prevT !== null && t !== null && t - prevT > GAP_MS) {
+      slots.push({ gap: true, date: dates[i - 1] });
+    }
+    slots.push({ gap: false, i });
+    prevT = t;
+  });
+
+  // 按小局加权滑动（Σagari / Σkyoku、ΣhoujuuHands / Σkyoku），断档后重新攒满 win 局再画
+  const winSeries = [];
+  const dealSeries = [];
+  let run = 0;
+  for (const s of slots) {
+    if (s.gap) {
+      run = 0;
+      winSeries.push(null);
+      dealSeries.push(null);
+      continue;
+    }
+    run += 1;
+    if (run < win) {
+      winSeries.push(null);
+      dealSeries.push(null);
+      continue;
+    }
+    let k = 0;
+    let a = 0;
+    let h = 0;
+    for (let j = s.i - win + 1; j <= s.i; j += 1) {
+      k += asc[j].kyoku || 0;
+      a += asc[j].agari || 0;
+      h += asc[j].houjuuHands ?? asc[j].houjuu ?? 0;
+    }
+    winSeries.push(k ? +((a / k) * 100).toFixed(1) : null);
+    dealSeries.push(k ? +((h / k) * 100).toFixed(1) : null);
+  }
+
+  const xData = slots.map((s) => (s.gap ? s.date : dates[s.i]));
+  const tickCount = window.innerWidth < 560 ? 4 : 6;
+  const tickLabels = buildTimeTicks(slots, xData, asc[0]?.startTime, asc[asc.length - 1]?.startTime, tickCount);
+
+  const lastW = [...winSeries].reverse().find((v) => v !== null);
+  const lastD = [...dealSeries].reverse().find((v) => v !== null);
+  if (hint) {
+    hint.textContent =
+      `近 ${win} 局滑动` + (lastW != null && lastD != null ? ` · 末段 和 ${lastW.toFixed(1)}% / 铳 ${lastD.toFixed(1)}%` : "");
+  }
+
+  chart.setOption(
+    {
+      grid: { left: 46, right: 16, top: 28, bottom: 26 },
+      legend: { top: 0, right: 8, itemWidth: 12, itemHeight: 3, textStyle: { fontSize: 11, color: "#5f5e5a" } },
+      tooltip: {
+        trigger: "axis",
+        formatter: (ps) => {
+          const valid = ps.filter((p) => p.value != null);
+          if (!valid.length) return "";
+          const head = valid[0].axisValue ? valid[0].axisValue.slice(0, 10) : "";
+          return [head, ...valid.map((p) => `${p.marker}${p.seriesName} <b>${Number(p.value).toFixed(1)}%</b>`)].join("<br/>");
+        },
+      },
+      xAxis: {
+        type: "category",
+        data: xData,
+        ...axisStyle,
+        splitLine: { show: false },
+        axisLabel: {
+          ...axisStyle.axisLabel,
+          interval: (i) => tickLabels[i] !== "",
+          formatter: (v, i) => tickLabels[i] || "",
+        },
+      },
+      yAxis: {
+        type: "value",
+        ...axisStyle,
+        axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" },
+      },
+      series: [
+        {
+          name: "和了率",
+          type: "line",
+          data: winSeries,
+          showSymbol: false,
+          connectNulls: false,
+          lineStyle: { width: 2, color: "#1f6f5c" },
+          itemStyle: { color: "#1f6f5c" },
+        },
+        {
+          name: "放铳率",
+          type: "line",
+          data: dealSeries,
+          showSymbol: false,
+          connectNulls: false,
+          lineStyle: { width: 2, color: "#b3372f" },
+          itemStyle: { color: "#b3372f" },
+        },
+      ],
+    },
+    true
+  );
+}
 
 // 存在的意义是把「局数在时间上极不均匀」这件事画出来：趋势图按局序等距排列，
 // 长期空档在横轴上只剩一条竖线，必须有一张按月铺满的图来对照。

@@ -149,36 +149,81 @@ export function renderKpis(rows) {
 
 export function renderRecent(rows) {
   const list = rows.slice(0, 10);
+  const stripList = rows.slice(0, 20).reverse();
   const host = document.getElementById("recentList");
-  document.getElementById("recentHint").textContent = `最近 ${list.length} 局`;
+  const hint = document.getElementById("recentHint");
+
+  // 极值与连胜：从当前筛选样本算（升序遍历）
+  let maxTop = 0;
+  let curTop = 0;
+  let maxAvoid = 0;
+  let curAvoid = 0;
+  let bestScore = null;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const g = rows[i];
+    if (g.rank === 1) {
+      curTop += 1;
+      if (curTop > maxTop) maxTop = curTop;
+    } else if (g.rank >= 2 && g.rank <= 4) {
+      curTop = 0;
+    }
+    if (g.rank >= 1 && g.rank <= 3) {
+      curAvoid += 1;
+      if (curAvoid > maxAvoid) maxAvoid = curAvoid;
+    } else if (g.rank === 4) {
+      curAvoid = 0;
+    }
+    if (g.scoreDelta != null && (bestScore === null || g.scoreDelta > bestScore)) bestScore = g.scoreDelta;
+  }
+
+  if (hint) {
+    hint.textContent = rows.length
+      ? `色块 ${stripList.length} 局 / 明细 ${list.length} 局 · 连一 ${maxTop} · 避四 ${maxAvoid}` +
+        (bestScore != null ? ` · 最高 ${fmt.int(25000 + bestScore)}` : "")
+      : "0 局";
+  }
 
   if (!list.length) {
     host.innerHTML = `<div class="empty">当前筛选条件下没有对局</div>`;
     return;
   }
 
-  host.innerHTML = list
-    .map((g) => {
-      const rating = g.rating === null ? "未分析" : fmt.num(g.rating, 1);
-      const mr = g.matchRate === null ? "-" : fmt.pct(g.matchRate);
-      const scoreCls = (g.scoreDelta || 0) >= 0 ? "pos" : "neg";
-      return `
-        <div class="recent-row">
-          <span class="dim">${fmt.date(g.startTime)}</span>
-          <span>${roomName(g)}</span>
-          <span><i class="rank-tag rank-${g.rank}">${g.rank}</i></span>
-          <span class="${scoreCls}">${fmt.signed(g.scoreDelta)}</span>
-          <span>${rating}</span>
-          <span class="dim">${mr}</span>
-          <span>${[
-            g.reportUrl ? `<a href="${g.reportUrl}" target="_blank" rel="noreferrer">报告</a>` : "",
-            g.paipuUrl ? `<a href="${g.paipuUrl}" target="_blank" rel="noreferrer">牌谱</a>` : "",
-          ]
-            .filter(Boolean)
-            .join(" · ")}</span>
-        </div>`;
-    })
-    .join("");
+  const stripHtml =
+    `<div class="recent-strip" aria-label="最近 ${stripList.length} 局顺位与 Rating">` +
+    stripList
+      .map((g) => {
+        const rTxt = g.rating == null ? "-" : fmt.num(g.rating, 0);
+        const title = `${fmt.date(g.startTime)} · ${roomName(g)} · ${g.rank}位 · ${fmt.signed(g.scoreDelta)}` +
+          (g.rating != null ? ` · Rating ${fmt.num(g.rating, 1)}` : "");
+        return `<div class="rs-cell" title="${title}"><i class="rank-tag rank-${g.rank}">${g.rank}</i><b>${rTxt}</b></div>`;
+      })
+      .join("") +
+    `</div>`;
+
+  host.innerHTML =
+    stripHtml +
+    list
+      .map((g) => {
+        const rating = g.rating === null ? "未分析" : fmt.num(g.rating, 1);
+        const mr = g.matchRate === null ? "-" : fmt.pct(g.matchRate);
+        const scoreCls = (g.scoreDelta || 0) >= 0 ? "pos" : "neg";
+        return `
+          <div class="recent-row">
+            <span class="dim">${fmt.date(g.startTime)}</span>
+            <span>${roomName(g)}</span>
+            <span><i class="rank-tag rank-${g.rank}">${g.rank}</i></span>
+            <span class="${scoreCls}">${fmt.signed(g.scoreDelta)}</span>
+            <span>${rating}</span>
+            <span class="dim">${mr}</span>
+            <span>${[
+              g.reportUrl ? `<a href="${g.reportUrl}" target="_blank" rel="noreferrer">报告</a>` : "",
+              g.paipuUrl ? `<a href="${g.paipuUrl}" target="_blank" rel="noreferrer">牌谱</a>` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}</span>
+          </div>`;
+      })
+      .join("");
 }
 
 /* ------------------------------ 图表通用 ------------------------------ */
@@ -279,6 +324,7 @@ export function renderBaseline(rows) {
   const mine = rows.filter((g) => g.room === room);
   const t = effTotals(mine);
   const s = computeStats(mine);
+  const mineBusted = mine.filter((g) => g.scoreDelta != null && g.scoreDelta < -25000).length;
   const comparable = t.kyoku >= 100;
   if (!t.kyoku || !s.n) {
     card.hidden = true;
@@ -291,8 +337,9 @@ export function renderBaseline(rows) {
     ["平均顺位", s.avgRank, b.avgRank, "lower", 3],
     ["一位率", s.counts[0] / s.n, b.firstRate, "higher", 1],
     ["四位率", s.counts[3] / s.n, b.fourthRate, "lower", 1],
+    ["被飞率", mineBusted / s.n, b.bustingRate, "lower", 1],
     ["和了率", t.agari / t.kyoku, b.winRate, "higher", 1],
-    ["放铳率", t.houjuu / t.kyoku, b.dealInRate, "lower", 1],
+    ["放铳率", t.houjuuHands / t.kyoku, b.dealInRate, "lower", 1],
     ["副露率", t.furoHands / t.kyoku, b.callRate, "none", 1],
     ["立直率", t.reach / t.kyoku, b.riichiRate, "none", 1],
     ["自摸率", t.agari ? t.tsumo / t.agari : null, b.tsumoRate, "higher", 1],
@@ -324,7 +371,7 @@ export function renderBaseline(rows) {
   if (note) {
     // 基准来源、为什么只取单一房间、样本量级的警告都在标题的 ? 里
     note.textContent =
-      `本人 ${t.kyoku} 局 · 基准 ${fmt.int(b.matches || 0)} 局` +
+      `本人 ${t.kyoku} 小局 · 基准 ${fmt.int(b.matches || 0)} 局` +
       `（${(baseline.fetchedAt || "").slice(0, 10)} 抓取）` +
       // 12 小局就能把一位率差出 20pp，差值那列的红绿会被当成结论
       (t.kyoku < 100 ? ` · 样本少，差值不可比` : "");
@@ -356,9 +403,13 @@ export function renderStats(rows) {
     return;
   }
 
-  const { kyoku, agari, houjuu, tsumo, reach, furo, furoHands, ryukyoku, winPts, dealPts, scorePts } = t;
+  const { kyoku, agari, houjuu, houjuuHands, tsumo, reach, furo, furoHands, ryukyoku, winPts, dealPts, scorePts } = t;
+  const busted = rows.filter((g) => g.scoreDelta != null && g.scoreDelta < -25000).length;
+  const agariDama = Math.max(0, agari - t.agariReach - t.agariFuro);
+  const houjuuToDama = Math.max(0, houjuuHands - t.houjuuToReach - t.houjuuToFuro);
   const rate = (part, whole) => (whole ? (part / whole) * 100 : null);
   const pct = (a, b) => fmt.pct(b ? (a / b) * 100 : null);
+  const diffPp = kyoku ? ((agari - houjuuHands) / kyoku) * 100 : null;
   if (hint) hint.textContent = `${t.games} 场 · ${kyoku} 局`;
 
   const groups = {
@@ -370,7 +421,7 @@ export function renderStats(rows) {
           columns: 6,
           items: [
             ["和了率", fmt.pct(rate(agari, kyoku)), `${agari} / ${kyoku} 局`, "", "本人和牌的小局 ÷ 经历的小局（含流局）。"],
-            ["放铳率", fmt.pct(rate(houjuu, kyoku)), `${houjuu} / ${kyoku} 局`, "", "本人放铳的小局 ÷ 经历的小局。和了率 + 放铳率 + 流局率 + 他家和了 = 100%。"],
+            ["放铳率", fmt.pct(rate(houjuuHands, kyoku)), `${houjuuHands} / ${kyoku} 局`, "", "本人放铳的小局 ÷ 经历的小局（一炮双响按 1 局计）。和了率 + 放铳率 + 流局率 + 他家和了 = 100%。"],
             ["自摸率", fmt.pct(rate(tsumo, agari)), `${tsumo} / ${agari} 次和了`, "", "<b>分母是和了次数</b>，不是局数：一局可能和两次（连庄续局）。"],
             ["立直率", fmt.pct(rate(reach, kyoku)), `${reach} 次`, "", "立直成立（reach_accepted）的小局 ÷ 经历的小局。"],
             ["副露率", fmt.pct(rate(furoHands, kyoku)), `${furoHands} 局鸣牌 · ${furo} 次`, "", "数<b>有鸣牌的局</b>，不是鸣牌次数——一局鸣两三次按次数算会出现 &gt;100% 的「率」。只数吃、碰、明杠、加杠；暗杠仍算门清。"],
@@ -378,12 +429,24 @@ export function renderStats(rows) {
           ],
         },
         {
-          title: "点数 · 结算差值与每局均值",
+          title: "攻守与生存",
           columns: 3,
           items: [
-            ["平均和了点", fmt.int(agari ? Math.round(winPts / agari) : null), "含本场 / 立直棒", "", "取结算点差，<b>含本场费与立直供托</b>，比纯打点略高。"],
-            ["平均铳点", fmt.signed(houjuu ? Math.round(dealPts / houjuu) : null), "含本场 / 立直棒", "neg", "取结算点差，含本场费与放铳时交出的立直棒。"],
-            ["平打", fmt.signed(kyoku ? Math.round(scorePts / kyoku) : null), "点数收支 / 局", "", "Σ点数收支 ÷ 局数，表示每局平均点数变化。<b>与段位分无关</b>——段位战只看顺位，点数不结转。"],
+            ["和铳差", diffPp == null ? "-" : `${diffPp >= 0 ? "+" : ""}${diffPp.toFixed(1)}pp`, "和了率 − 放铳率", diffPp != null && diffPp < 0 ? "neg" : "", "和了率减去放铳率的百分点差值，直观看攻守净优势。"],
+            ["被飞率", fmt.pct(rate(busted, rows.length)), `${busted} / ${rows.length} 场`, "neg", "终局点数小于 0 被飞的对局占比（scoreDelta &lt; −25000）。"],
+            ["最大连庄", `${t.maxHonba} 本场`, "单局最高本场", "", "筛选范围内出现过的最大本场数。"],
+          ],
+        },
+        {
+          title: "点数与效率 · 含本场费与立直棒",
+          columns: 6,
+          items: [
+            ["平均和了点", fmt.int(agari ? Math.round(winPts / agari) : null), "点 / 次", "", "取结算点差，<b>含本场费与立直供托</b>，比纯打点略高。"],
+            ["平均铳点", fmt.signed(houjuu ? Math.round(dealPts / houjuu) : null), "点 / 次", "neg", "按放铳次数求均值，含本场费与放铳时交出的立直棒。"],
+            ["平打", fmt.signed(kyoku ? Math.round(scorePts / kyoku) : null), "点 / 局", "", "Σ点数收支 ÷ 局数，表示每局平均点数变化。<b>与段位分无关</b>——段位战只看顺位，点数不结转。"],
+            ["打点效率", fmt.int(kyoku ? Math.round(winPts / kyoku) : null), "点 / 局", "", "总和了点 ÷ 经历小局数，等价于和了率 × 平均和了点。"],
+            ["铳点损失", fmt.int(kyoku ? Math.round(Math.abs(dealPts) / kyoku) : null), "点 / 局", "neg", "总放铳失点 ÷ 经历小局数，等价于放铳率 × 平均铳点。"],
+            ["净打点效率", fmt.signed(kyoku ? Math.round((winPts + dealPts) / kyoku) : null), "点 / 局", winPts + dealPts < 0 ? "neg" : "", "打点效率 − 铳点损失，衡量每小局攻守净经济收益。"],
           ],
         },
       ],
@@ -397,12 +460,15 @@ export function renderStats(rows) {
           items: [
             ["立直后和牌", pct(t.reachAgari, t.reach), `${t.reachAgari} / ${t.reach} 局`, "", "立直成立的小局里最终和牌的比例，牌谱屋叫「立直和了」。"],
             ["里宝率", pct(t.uraHit, t.uraWin), `${t.uraHit} / ${t.uraWin} 局`, "", "立直和了时，里宝指示牌对应的宝牌出现在和牌牌型里的比例。<b>分母只含能判定里宝的局</b>；荣和会把放铳张补进牌型。"],
-            ["立直后放铳", pct(t.reachHoujuu, t.reach), `${t.reachHoujuu} / ${t.reach} 局`, "neg", "立直后放铳的小局 ÷ 立直小局。包含立直宣言瞬间被 ron 的情况。"],
+            ["立直后放铳", pct(t.reachHoujuu, t.reach), `${t.reachHoujuu} / ${t.reach} 局` + (t.reachDeclareHoujuu ? ` · 宣言铳 ${t.reachDeclareHoujuu}` : ""), "neg", "立直成立后放铳的小局 ÷ 立直小局（非瞬间放铳）；立直宣言牌瞬间被 ron 的次数附在下方。"],
             ["立直流局", pct(t.reachRyukyoku, t.reach), `${t.reachRyukyoku} / ${t.reach} 局`, "", "立直后荒牌流局的小局 ÷ 立直小局。立棒留场，不返还。"],
             ["先制率", pct(t.reachFirst, t.reach), `${t.reachFirst} / ${t.reach} 局`, "", "本人立直时场上<b>无人已立直</b>的比例。先制能压制对手，追立则要防被反击。"],
             ["追立率", pct(t.reachChase, t.reach), `${t.reachChase} / ${t.reach} 局`, "", "本人立直时场上已有人立直的比例。与先制率互补。"],
+            ["被追率", pct(t.reachChased, t.reach), `${t.reachChased} / ${t.reach} 局`, "", "本人立直后有对手追立的小局 ÷ 立直小局（多家追立计 1 局）。"],
             ["立直巡目", fmt.num(t.reach ? t.reachJunme / t.reach : null, 1), "巡", "", "立直成立时的本人摸牌次数。数值越小越早。"],
             ["和了巡目", fmt.num(t.agari ? t.agariJunme / t.agari : null, 1), "巡", "", "和牌时的本人摸牌次数。"],
+            ["立直收入", fmt.int(t.reachAgari ? Math.round(t.reachIncome / t.reachAgari) : null), "点 / 和了", "", "立直和牌的平均点数收入（含本场与供托）。"],
+            ["立直支出", fmt.int(t.reachHoujuu ? Math.round(t.reachExpense / t.reachHoujuu) : null), "点 / 放铳", "neg", "立直后放铳的平均失点（不含立直棒）。"],
             ["立直收支", fmt.signed(Math.round((t.reachIncome - t.reachExpense - t.reach * 1000) / Math.max(1, t.kyoku))), "点 / 局", "", "立直和牌收入 − 立直放铳支出 − 立直棒 1000×次数，再除以本人经历的小局数。含供托。"],
           ],
         },
@@ -410,17 +476,34 @@ export function renderStats(rows) {
     },
     states: {
       label: "和铳",
-      note: "分母 = 和了 / 放铳次数",
+      note: "分母 = 和了次数 / 放铳小局数（被炸率分母为经历小局）",
       sections: [
         {
+          title: "和牌时状态",
           columns: 3,
           items: [
             ["和牌时立直", pct(t.agariReach, t.agari), `${t.agariReach} / ${t.agari} 次`, "", "和牌的局里，本人当时处于立直状态的比例。"],
             ["和牌时副露", pct(t.agariFuro, t.agari), `${t.agariFuro} / ${t.agari} 次`, "", "和牌的局里，本人已经副露的比例。与「和牌时立直」互斥。"],
-            ["放铳时立直", pct(t.houjuuReach, t.houjuu), `${t.houjuuReach} / ${t.houjuu} 次`, "", "放铳的局里，本人当时已立直的比例。"],
-            ["放铳时副露", pct(t.houjuuFuro, t.houjuu), `${t.houjuuFuro} / ${t.houjuu} 次`, "", "放铳的局里，本人当时已副露的比例。"],
-            ["放铳至立直家", pct(t.houjuuToReach, t.houjuu), `${t.houjuuToReach} / ${t.houjuu} 次`, "", "放铳给立直家的比例——通常损失更大（含供托与里宝）。"],
-            ["放铳至副露家", pct(t.houjuuToFuro, t.houjuu), `${t.houjuuToFuro} / ${t.houjuu} 次`, "", "放铳给已副露家的比例。"],
+            ["默听和了", pct(agariDama, t.agari), `${agariDama} / ${t.agari} 次`, "", "门清未立直和牌的比例（和了 − 立直和了 − 副露和了）。"],
+          ],
+        },
+        {
+          title: "放铳对象 · 一炮双响按 立直 > 副露 > 默听 归类",
+          columns: 3,
+          items: [
+            ["放铳至立直家", pct(t.houjuuToReach, houjuuHands), `${t.houjuuToReach} / ${houjuuHands} 局`, "neg", "放铳给立直家的比例——通常损失更大（含供托与里宝）。"],
+            ["放铳至副露家", pct(t.houjuuToFuro, houjuuHands), `${t.houjuuToFuro} / ${houjuuHands} 局`, "", "放铳给已副露家的比例。"],
+            ["放铳至默听", pct(houjuuToDama, houjuuHands), `${houjuuToDama} / ${houjuuHands} 局`, "", "放铳给门清未立直家的比例。"],
+          ],
+        },
+        {
+          title: "放铳时状态与被炸",
+          columns: 4,
+          items: [
+            ["放铳时立直", pct(t.houjuuReach, houjuuHands), `${t.houjuuReach} / ${houjuuHands} 局`, "", "放铳的小局里，本人当时已立直的比例。"],
+            ["放铳时副露", pct(t.houjuuFuro, houjuuHands), `${t.houjuuFuro} / ${houjuuHands} 局`, "", "放铳的小局里，本人当时已副露的比例。"],
+            ["被炸率", fmt.pct(rate(t.bombed, kyoku)), `${t.bombed} / ${kyoku} 局`, "neg", "被他家自摸且失点 ≥ 8000 的小局占比，牌谱屋口径的「被炸」。"],
+            ["平均被炸点", fmt.int(t.bombed ? Math.round(t.bombedPts / t.bombed) : null), "点 / 次", "neg", "被炸时的平均失点。"],
           ],
         },
       ],
@@ -435,8 +518,6 @@ export function renderStats(rows) {
             ["副露后和牌", pct(t.furoAgari, t.furoHands), `${t.furoAgari} / ${t.furoHands} 局`, "", "本人副露过的局里最终和牌的比例。"],
             ["副露后放铳", pct(t.furoHoujuu, t.furoHands), `${t.furoHoujuu} / ${t.furoHands} 局`, "neg", "本人副露过的局里最终放铳的比例。副露后防守变难，这项用来看代价。"],
             ["副露后流局", pct(t.furoRyukyoku, t.furoHands), `${t.furoRyukyoku} / ${t.furoHands} 局`, "", "本人副露过的局里流局的比例。"],
-            ["被炸次数", fmt.int(t.bombed), "次", "", "被别人自摸且失点 ≥ 8000 的次数，牌谱屋口径的「被炸」。"],
-            ["平均被炸点", fmt.int(t.bombed ? Math.round(t.bombedPts / t.bombed) : null), "点", "neg", "被炸时的平均失点。"],
           ],
         },
       ],
@@ -650,6 +731,41 @@ export function renderDivergence(rows) {
     ` · 高评分四位 铳 ${gDeal}% 和 ${gWin}%（全局 ${aDeal}% / ${aWin}%）`;
 }
 
+/* ------------------------------ 坐席顺位对照 ------------------------------ */
+
+const SEAT_NAMES = ["东起", "南起", "西起", "北起"];
+
+export function renderSeatStats(rows) {
+  const host = document.getElementById("seatStats");
+  const hint = document.getElementById("seatHint");
+  if (!host) return;
+
+  const usable = rows.filter((g) => g.seat != null && g.seat >= 0 && g.seat <= 3 && g.rank >= 1 && g.rank <= 4);
+  const bySeat = [0, 1, 2, 3].map((s) => usable.filter((g) => g.seat === s));
+  const minSeat = Math.min(...bySeat.map((arr) => arr.length));
+  if (hint) hint.textContent = usable.length ? `${usable.length} 局（每席 ${bySeat.map((a) => a.length).join("/")}）` : "";
+  if (minSeat < 25) {
+    host.innerHTML = `<div class="empty">各坐席至少需 25 局（当前最少 ${minSeat} 局）</div>`;
+    return;
+  }
+
+  const items = [0, 1, 2, 3].map((seat) => {
+    const sub = bySeat[seat];
+    const n = sub.length;
+    const avg = n ? mean(sub.map((g) => g.rank)) : null;
+    const r1 = n ? (sub.filter((g) => g.rank === 1).length / n) * 100 : null;
+    const r4 = n ? (sub.filter((g) => g.rank === 4).length / n) * 100 : null;
+    const cls = avg == null ? "" : avg < 2.5 ? "pos" : avg > 2.5 ? "neg" : "";
+    return [
+      SEAT_NAMES[seat],
+      fmt.num(avg, 3),
+      `${n} 局 · 一位 ${fmt.pct(r1)} · 四位 ${fmt.pct(r4)}`,
+      cls,
+    ];
+  });
+  host.innerHTML = `<div class="eff-grid eff-grid--4">${items.map(effItem).join("")}</div>`;
+}
+
 
 /* ------------------------------ 表格 ------------------------------ */
 
@@ -666,7 +782,7 @@ export function renderTable(rows) {
   const valueOf = (g) => {
     if (key === "room") return roomName(g);
     if (key === "agariRate") return g.kyoku ? g.agari / g.kyoku : null;
-    if (key === "houjuuRate") return g.kyoku ? g.houjuu / g.kyoku : null;
+    if (key === "houjuuRate") return g.kyoku ? (g.houjuuHands ?? g.houjuu ?? 0) / g.kyoku : null;
     return g[key];
   };
   list = [...list].sort((a, b) => {
@@ -682,17 +798,22 @@ export function renderTable(rows) {
   document.getElementById("tableCount").textContent = `${list.length} / ${rows.length} 局`;
 
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="empty">没有匹配的对局</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="empty">没有匹配的对局</td></tr>`;
   } else {
     tbody.innerHTML = list
       .map((g) => {
         const scoreCls = (g.scoreDelta || 0) >= 0 ? "pos" : "neg";
+        const ptCls = g.pt == null ? "" : g.pt >= 0 ? "pos" : "neg";
+        const ptCell = g.dan
+          ? `<span class="dim">${danLabel(g.dan)}</span> <span class="${ptCls}">${g.pt == null ? "-" : fmt.signed(g.pt)}</span>`
+          : "-";
         const hasK = g.kyoku > 0;
         const pct = (v) => (hasK ? `${((v / g.kyoku) * 100).toFixed(0)}%` : "-");
         return `<tr>
           <td>${fmt.date(g.startTime)}</td>
           <td>${roomName(g)}</td>
           <td><i class="rank-tag rank-${g.rank}">${g.rank}</i></td>
+          <td class="num">${ptCell}</td>
           <td class="num ${scoreCls}">${fmt.signed(g.scoreDelta)}</td>
           <td class="num">${g.rating === null ? '<span class="hint">未分析</span>' : fmt.num(g.rating, 2)}</td>
           <td class="num">${g.matchRate === null ? "-" : fmt.pct(g.matchRate, 2)}</td>
@@ -828,13 +949,17 @@ function stableCardHtml(stable, { seat, latestDan }) {
 
 // 样本不够时的空态。房间由段位决定却局数不足，要说清「不是算不出，是还没打到」，
 // 否则会被读成功能坏了。
-function stableMissing({ have, room, variant, latestDan, needRoom, byCount }) {
+function stableMissing({ have, room, variant, latestDan, fellBack, picked }) {
   const label = roomLabel(room, variant);
+  if (fellBack) {
+    const pickedLabel = roomLabel(picked, variant);
+    return {
+      title: `${pickedLabel}低于当前段位 ${latestDan || "-"} 的主场（${label}），无法用该房间推算`,
+      note: `请切回「全部」或 ${label} 查看安定段位。`,
+    };
+  }
   return {
-    title:
-      needRoom && needRoom !== byCount
-        ? `当前段位 ${latestDan || "-"} 只能打${label}，但这批数据里${label}只有 ${have} 局`
-        : `当前筛选只有 ${have} 局${label}对局，不足 ${SMALL_SAMPLE} 局`,
+    title: `当前筛选只有 ${have} 局${label}对局，不足 ${SMALL_SAMPLE} 局`,
     note: `逐级搜索至少要 ${SMALL_SAMPLE} 局同房间对局，否则每一级的期望都由一两局决定。`,
   };
 }
@@ -869,10 +994,16 @@ export function renderStableLevel(rows, opts = {}) {
   const c = state.dataset?.rankPoints?.constants;
   const major = latestRow && c?.danMajor ? c.danMajor[latestRow.dan.slice(0, 2)] : null;
   const needRoom = major && c?.levelRoom ? c.levelRoom[major] : null;
-  // 房间由段位决定，不由筛选决定：豪/圣只能打玉之间，杰只能打金之间。
-  // 跟着筛选走会让「豪1 + 金之间 75 局」算出「魂+」这种不存在的结论。
-  // 筛了别的房间时这里会因为没有样本而进空态，并在文案里说明原因。
-  const room = needRoom || byCount;
+  // 房间合法性按 LEVEL_FLOOR 判，且不允许选低于主场的房间（圣可打玉/王座，豪不能拿金之间算魂天）
+  const picked = state.filters.room;
+  const pickedBase = picked ? picked.replace(/ East$/, "") : "";
+  const pickedFloor = pickedBase && c?.levelFloor ? c.levelFloor[pickedBase] : null;
+  const needFloor = needRoom && c?.levelFloor ? c.levelFloor[needRoom]?.[0] ?? 0 : 0;
+  const pickedLegal = Boolean(
+    picked && pickedFloor && major && pickedFloor[0] <= major && pickedFloor[0] >= needFloor
+  );
+  const fellBack = Boolean(picked && !pickedLegal && needRoom && roomLabel(picked, variant) !== roomLabel(needRoom, variant));
+  const room = (pickedLegal ? picked : needRoom) || byCount;
   const stable = searchStableLevel(rows, room, variant);
   const latestDan = latestRow ? danLabel(latestRow.dan) : "-";
   const name = roomLabel(room, variant);
@@ -891,12 +1022,12 @@ export function renderStableLevel(rows, opts = {}) {
         note.textContent = {
           empty: "放宽时间或房间筛选后再看。",
           room: "这个段位在牌谱屋的段位表里没有对应房间，无法逐级试算。",
-          noFourth: "四位率为 0 时期望 pt 不随段位变化，搜索找不到零点。",
+          noFourth: `${seat}率为 0 时期望 pt 不随段位变化，搜索找不到零点。`,
         }[reason];
       }
       return;
     }
-    const m = stableMissing({ have, room, variant, latestDan, needRoom, byCount });
+    const m = stableMissing({ have, room, variant, latestDan, fellBack, picked });
     host.innerHTML = `<div class="empty">${m.title}</div>`;
     if (note) note.textContent = m.note;
     return;

@@ -324,11 +324,15 @@ export function effTotals(rows) {
     dealPts: sum("dealPts"),
     scorePts: sum("scoreDelta"),
     // A 档细分：指标都存分子，比率在这里按统一分母算，避免各处各除各的
+    // 旧数据集尚未重跑 reports 时缺 houjuuHands，退回 houjuu 兜底
+    houjuuHands: withStats.reduce((a, g) => a + (g.houjuuHands ?? g.houjuu ?? 0), 0),
     reachAgari: sum("reachAgari"),
     reachHoujuu: sum("reachHoujuu"),
+    reachDeclareHoujuu: sum("reachDeclareHoujuu"),
     reachRyukyoku: sum("reachRyukyoku"),
     reachFirst: sum("reachFirst"),
     reachChase: sum("reachChase"),
+    reachChased: sum("reachChased"),
     reachIncome: sum("reachIncome"),
     reachExpense: sum("reachExpense"),
     reachJunme: sum("reachJunmeSum"),
@@ -346,6 +350,7 @@ export function effTotals(rows) {
     bombedPts: sum("bombedPts"),
     uraWin: sum("uraWin"),
     uraHit: sum("uraHit"),
+    maxHonba: withStats.reduce((m, g) => Math.max(m, g.maxHonba || 0), 0),
   };
 }
 

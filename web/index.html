@@ -173,6 +173,8 @@
         </div>
         <div class="chart chart-tall" id="chartTrend"></div>
         <p class="note" id="trendNote"></p>
+        <div class="sub-head strip">和了率与放铳率走势<span id="effTrendHint"></span></div>
+        <div class="chart chart-strip-tall" id="chartEffTrend"></div>
         <div class="sub-head strip">月度对局量<span id="monthVolumeHint"></span></div>
         <div class="chart chart-strip" id="chartMonthVolume"></div>
       </div>
@@ -227,6 +229,7 @@
                 <th data-sort="startTime" class="sortable">时间</th>
                 <th data-sort="room" class="sortable">房间</th>
                 <th data-sort="rank" class="sortable">位次</th>
+                <th data-sort="pt" class="sortable num">段位 / pt</th>
                 <th data-sort="scoreDelta" class="sortable num">点数收支</th>
                 <th data-sort="rating" class="sortable num">Rating</th>
                 <th data-sort="matchRate" class="sortable num">一致率</th>
@@ -311,6 +314,13 @@
           </div>
         </div>
         <p class="note" id="divergeNote"></p>
+      </div>
+      <div class="card" id="seatCard">
+        <div class="card-head">
+          <h2>坐席顺位对照</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看坐席顺位的口径说明" aria-expanded="false">?</button><span class="tip-body">按起家座位（东 / 南 / 西 / 北）统计平均顺位与一位、四位率。任一坐席不足 25 局时不展开，避免小样本波动被读成坐席差异。</span></span> <span id="seatHint"></span></span>
+        </div>
+        <div class="summary efficiency detail-stats" id="seatStats"></div>
       </div>
     </section>
 
@@ -408,7 +418,7 @@
       门控通过后，四个维度（Rating 水平、一致率水平、方差比、高分局占比）的 p 值用 Fisher 合并，<b>按合并 p 分级</b>：≥ 0.05 只写「存在异常信号」，0.01–0.05 轻微异常，0.001–0.01 高度疑似，&lt; 0.001 极高置信。不用「1 − 合并 p」当置信度——只有一个维度显著、其余接近 1 时，合并 p 可能是 0.15（不显著），而 1 − p = 0.85 看起来像「85% 置信」，会被读成高度疑似。描述里的「N/4 维度显著」是 BH 校正后的结果，用来回答「哪几个维度单独成立」，与整体检验不叠加。这是统计筛查，不构成判定。</p>
       <h3>本台不提供的指标</h3>
       <p>以下维度牌谱屋有，本台<b>刻意不做</b>，原因不是遗漏而是数据源不支持：本台读的是 Mortal 报告 JSON（<code>mjai_log</code> 事件链），不是雀魂原始牌谱，后者才带役种、番数、一发与听牌标记。<br>
-      <b>役种统计</b>（役满、累计役满、流满、两立直、最大番数）、<b>一发率</b>、<b>流听率</b>、<b>立直多面 / 好型率</b>、<b>起手向听</b> 都不提供。<code>mjai_log</code> 的 <code>hora</code> 事件只有和牌者、放铳者、点数变化与里宝指示牌，没有 <code>yaku</code> / <code>fans</code> / <code>ippatsu</code> 字段；<code>ryukyoku</code> 也不带各家听牌状态。硬凑只能靠猜，不如不给。<br>
+      <b>役种统计</b>（役满、累计役满、流满、两立直、最大番数）、<b>流听率</b>、<b>立直多面 / 好型率</b> 等暂不提供：<code>mjai_log</code> 的 <code>hora</code> 事件没有 <code>yaku</code> / <code>fans</code> 字段；<code>ryukyoku</code> 的 <code>deltas</code> 无法区分「全员听牌」与「全员不听」（均为全 0）；一发率与起手向听虽可从事件链或 <code>tehais</code> 推导，但暂未纳入。<br>
       另有两项虽能算、但<b>分辨率不足</b>所以不出图：同桌强度（每高一星顺位仅 +0.06，小于滚动均位 95% 置信带宽）、最常同桌（重复对手极少，且 <code>mjai_log</code> 只有昵称没有账号 ID，重名会认错）。</p>
       <h3>数据来源</h3>
       <p>对局清单来自牌谱屋（仅收录金之间及以上），评分来自 Mortal 4.1b，牌效率与座位核对来自 Mortal 报告 JSON。段位与同桌段位从牌谱屋 Player 列的四家合并文字中按顺序提取；同桌强度只入库不出图——实测每高一星顺位仅 +0.06，小于滚动均位 95% 置信带宽。未分析的对局元数据仍然计入顺位统计，但不参与评分相关图表。「点数收支」是该局终局点数相对 25000 起手的差值，仅供单局参考——段位战结算只看顺位，点数不结转，因此不做任何跨局累加。</p>

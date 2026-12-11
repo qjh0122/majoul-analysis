@@ -27,9 +27,9 @@ FIELDS_STATS = [
     "agari_points", "houjuu_points", "final_score", "final_rank",
     # A 档细分：列名与 reports.DETAIL_FIELDS 一致。合成数据也要填，否则「统计」页
     # 三个子页签全是 0，看起来像功能坏了——而 CI 的端到端正是跑这份数据。
-    "seat", "reach_agari", "reach_houjuu", "reach_ryukyoku", "reach_first", "reach_chase",
+    "seat", "reach_agari", "reach_houjuu", "reach_declare_houjuu", "reach_ryukyoku", "reach_first", "reach_chase",
     "reach_chased", "reach_income", "reach_expense", "reach_junme_sum", "agari_junme_sum",
-    "agari_reach", "agari_furo", "houjuu_reach", "houjuu_furo", "houjuu_to_reach",
+    "agari_reach", "agari_furo", "houjuu_hands", "houjuu_reach", "houjuu_furo", "houjuu_to_reach",
     "houjuu_to_furo", "furo_agari", "furo_houjuu", "furo_ryukyoku", "bombed", "bombed_pts",
     "ura_win", "ura_hit", "max_honba",
 ]
@@ -122,6 +122,7 @@ def _fake_stats(rng: random.Random, rank: int, score: int) -> dict:
         "seat": rng.randint(0, 3),
         "reach_agari": reach_agari,
         "reach_houjuu": reach_houjuu,
+        "reach_declare_houjuu": 0,
         "reach_ryukyoku": reach_ryukyoku,
         "reach_first": reach_first,
         "reach_chase": reach - reach_first,
@@ -133,6 +134,7 @@ def _fake_stats(rng: random.Random, rank: int, score: int) -> dict:
         "agari_junme_sum": agari * rng.randint(9, 12),
         "agari_reach": agari_reach,
         "agari_furo": agari_furo,
+        "houjuu_hands": houjuu,
         "houjuu_reach": houjuu_reach,
         "houjuu_furo": houjuu_furo,
         "houjuu_to_reach": houjuu_to_reach,

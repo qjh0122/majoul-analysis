@@ -5,8 +5,8 @@
  */
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeSegments, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
-import { renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderThreeRankChart, renderTrend } from "./charts.js";
-import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSelfcheck, renderStableLevel, renderTable, renderThree, renderThreeRank, threeRoomOf } from "./views.js";
+import { renderEffTrend, renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderThreeRankChart, renderTrend } from "./charts.js";
+import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderStableLevel, renderTable, renderThree, renderThreeRank, threeRoomOf } from "./views.js";
 
 // 三麻的逐局反推与牌谱屋聚合会差几百分（个别局的顺位/点数读取有偏差，逐局累积），
 // 后端生成数据集时按房间把残差摊到末段各局，使末点精确等于聚合值。前端按筛选
@@ -98,6 +98,7 @@ export function renderAll() {
   }
   if (state.view === "trend") {
     renderTrend(rows);
+    renderEffTrend(rows);
     renderMonthlyVolume(rows);
     renderMrHist(rows);
     renderRoomChart(rows);
@@ -117,6 +118,7 @@ export function renderAll() {
     renderRatingHist(rows);
     renderJunmeChart(rows);
     renderDivergence(rows);
+    renderSeatStats(rows);
   }
 }
 

@@ -18,7 +18,7 @@ from majoul.browser import disable_cache, make_driver  # noqa: E402
 
 PORT = 8966
 # 页签 → (标签, 条目数)
-TABS = {"base": ("基础", 9), "riichi": ("立直", 9), "states": ("和铳", 6), "furo": ("副露后", 5)}
+TABS = {"base": ("基础", 15), "riichi": ("立直", 12), "states": ("和铳", 10), "furo": ("副露后", 3)}
 
 
 def main() -> int:
@@ -187,8 +187,8 @@ def main() -> int:
                        cards: document.querySelectorAll('#view-diag .card').length}"""
         )
         print("诊断页:", diag)
-        if diag["summary"] or diag["cards"] != 5:
-            print("FAIL 诊断页仍挂着统计摘要卡")
+        if diag["summary"] or diag["cards"] != 6:
+            print("FAIL 诊断页卡片数量异常或仍挂着旧统计摘要卡")
             return 1
 
         # 6) 手机：六列导航是否可读、页签是否可点
