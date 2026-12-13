@@ -1278,7 +1278,9 @@ export function renderRankPoints(rows, opts = {}) {
       z: isCurrent ? 5 : 3,
     });
 
-    // 起始点：空心菱形，标「起 2000」。每段都标，因为各段起点不同
+    // 起始点：空心菱形标记段首。仅当窗口首局分 ≠ 段固定起点时才在菱形下标数字，
+    // 否则与灰虚线上的「起 XXXX」重复，徒增视觉噪音。
+    const showDiamondNum = Math.abs(seg.startPoint - start0) >= 1;
     series.push({
       name: `${names[i]} 起点`,
       type: "scatter",
@@ -1286,7 +1288,16 @@ export function renderRankPoints(rows, opts = {}) {
       symbol: "diamond",
       symbolSize: 7,
       itemStyle: { color: "#fff", borderColor: color, borderWidth: 1.5 },
-      label: { show: true, formatter: `${Math.round(seg.startPoint)}`, position: "bottom", distance: 5, fontSize: 9, color, backgroundColor: "rgba(255,255,255,.8)", padding: [1, 2] },
+      label: {
+        show: showDiamondNum,
+        formatter: `${Math.round(seg.startPoint)}`,
+        position: "bottom",
+        distance: 5,
+        fontSize: 9,
+        color,
+        backgroundColor: "rgba(255,255,255,.8)",
+        padding: [1, 2],
+      },
       z: 6,
       tooltip: { show: false },
     });
@@ -1410,7 +1421,7 @@ export function renderRankPoints(rows, opts = {}) {
     });
   }
 
-  // 当前段的末点放大标数值——这是「现在在哪」
+  // 当前段的末点放大标数值——放末点右侧，避免冲段逼近满点时与上方「满 XXXX」撞车或顶出画布
   const cur = segments[segments.length - 1];
   series.push({
     name: "当前",
@@ -1418,14 +1429,38 @@ export function renderRankPoints(rows, opts = {}) {
     data: [[offset, cur.endPoint]],
     symbolSize: 10,
     itemStyle: { color: "#b3372f", borderColor: "#fff", borderWidth: 1.5 },
-    label: { show: true, formatter: `当前 ${Math.round(cur.endPoint)}`, position: "top", distance: 8, fontSize: 11, fontWeight: "bold", color: "#b3372f", backgroundColor: "rgba(255,255,255,.88)", padding: [2, 4], borderRadius: 3 },
+    label: { show: true, formatter: `当前 ${Math.round(cur.endPoint)}`, position: "right", distance: 8, fontSize: 11, fontWeight: "bold", color: "#b3372f", backgroundColor: "rgba(255,255,255,.88)", padding: [2, 4], borderRadius: 3 },
     z: 10,
     tooltip: { show: false },
   });
 
+  // 底部段注：利用 x 轴下方留白，标出每段的起始月份与局数，不用 hover 也能看出节奏
+  const totalGames = Math.max(1, offset);
+  const segAreas = [];
+  let ax = 0;
+  segments.forEach((seg) => {
+    const x0 = ax;
+    const x1 = ax + seg.games;
+    const ratio = seg.games / totalGames;
+    const ym = (seg.dates?.[0] || "").slice(2, 7);
+    const lbl = ratio >= 0.11 ? `${ym ? `${ym} · ` : ""}${seg.games}局` : ratio >= 0.05 ? `${seg.games}局` : "";
+    if (lbl) {
+      segAreas.push([
+        {
+          xAxis: x0,
+          name: lbl,
+          itemStyle: { color: "transparent" },
+          label: { show: true, position: "bottom", distance: 10, fontSize: 10, color: "#8a8880" },
+        },
+        { xAxis: x1 },
+      ]);
+    }
+    ax = x1;
+  });
+
   chart.setOption(
     {
-      grid: { ...baseGrid, left: 56, right: 28, top: 24, bottom: 44 },
+      grid: { ...baseGrid, left: 56, right: 76, top: 24, bottom: 38 },
       legend: { show: false },
       tooltip: {
         trigger: "axis",
@@ -1442,6 +1477,9 @@ export function renderRankPoints(rows, opts = {}) {
             acc += s.games;
           }
           const cur = Math.round(p.data[1]);
+          const prev = idx > 0 && seg.points?.[idx - 1] != null ? Math.round(seg.points[idx - 1]) : null;
+          const delta = prev !== null ? cur - prev : null;
+          const deltaTxt = delta === null ? "" : ` · <b>${delta >= 0 ? "+" : ""}${delta} pt</b>`;
           const room = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1])[0]?.[0];
           const roomName = roomLabel(room, state.variant);
           const next = segments[segIdx + 1];
@@ -1455,7 +1493,7 @@ export function renderRankPoints(rows, opts = {}) {
           const head =
             idx === 0
               ? `段起点 · 段内 ${cur} 点`
-              : `第 ${idx} 局 · 段内 ${cur} 点`;
+              : `第 ${idx} 局${deltaTxt} → 段内 ${cur} 点`;
           const tail = rose
             ? `<b>升段战</b> · 满 ${Math.round(seg.maxPoint)}，此局后升入 ${next ? next.label : "下一段"}`
             : fell
@@ -1468,18 +1506,21 @@ export function renderRankPoints(rows, opts = {}) {
       },
       xAxis: {
         type: "value",
+        min: 0,
+        max: offset,
         ...axisStyle,
         splitLine: { show: false },
         axisLabel: { show: false }, axisTick: { show: false }, axisLine: { show: false },
       },
       yAxis: { type: "value", name: "段内分", nameTextStyle: { fontSize: 10, color: "#8a8880" }, ...axisStyle },
       series: [
-        // 竖虚线挂在第一条可见 series 上
+        // 竖虚线与底部段注挂在第一条可见 series 上
         ...series.slice(0, 1).map((s) => ({
           ...s,
           markLine: boundaries.length
             ? { silent: true, symbol: "none", data: boundaries.map((b) => ({ xAxis: b[0].xAxis })), lineStyle: { color: "#c9c7c0", type: "dashed", width: 1 }, label: { show: false } }
             : undefined,
+          markArea: segAreas.length ? { silent: true, data: segAreas } : undefined,
         })),
         ...series.slice(1),
       ],
