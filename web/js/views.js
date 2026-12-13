@@ -35,7 +35,7 @@ export function initTips() {
   // 手机上浮层比 ? 宽得多，固定向左或向右都会溢出：按问号在视口里的位置选边。
   // 桌面交给 CSS :hover 定位，不需要 JS 介入。
   document.addEventListener("mouseover", (e) => {
-    const mark = e.target.closest?.(".tip-mark");
+    const mark = e.target.closest?.(".tip")?.querySelector(".tip-mark");
     if (mark) placeTip(mark);
   });
   document.addEventListener("click", (e) => {
@@ -47,21 +47,14 @@ export function initTips() {
 function placeTip(mark) {
   const body = mark.nextElementSibling;
   if (!body || !body.classList.contains("tip-body")) return;
+  const tipEl = mark.parentElement;
+  if (!tipEl) return;
   const r = mark.getBoundingClientRect();
-  // 竖排布局里数值在标签正下方，浮层无论上下都会盖住本项。
-  // 改成放到问号右侧「一整个列宽之外」：桌面用固定 300px 偏移，
-  // 手机空间不够时退回贴视口左边缘。
-  const w = Math.min(290, window.innerWidth * 0.82);
-  if (r.right + 300 + w <= window.innerWidth - 8) {
-    body.style.left = "300px";
-    body.style.right = "auto";
-  } else if (r.left - w >= 8) {
-    body.style.left = "auto";
-    body.style.right = "0";
-  } else {
-    body.style.left = `${8 - r.left}px`;
-    body.style.right = "auto";
-  }
+  const tr = tipEl.getBoundingClientRect();
+  const w = Math.min(300, window.innerWidth - 16);
+  const desired = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+  body.style.left = `${Math.round(desired - tr.left)}px`;
+  body.style.right = "auto";
 }
 
 // text 允许简单 HTML（<b>/<code>），因为口径里有要强调的英文列名与「不等于」。
@@ -218,6 +211,9 @@ export function renderRecent(rows) {
             <span>${[
               g.reportUrl ? `<a href="${g.reportUrl}" target="_blank" rel="noreferrer">报告</a>` : "",
               g.paipuUrl ? `<a href="${g.paipuUrl}" target="_blank" rel="noreferrer">牌谱</a>` : "",
+              (g.decisions || []).length
+                ? `<button type="button" class="row-link" data-review="${g.uuid}">复盘</button>`
+                : "",
             ]
               .filter(Boolean)
               .join(" · ")}</span>
@@ -696,6 +692,7 @@ export function renderDivergence(rows) {
               <span>${fmt.day(g.startTime)} · ${roomName(g)} · ${g.rank}位</span>
               <b class="${g.rank === 1 ? "pos" : "neg"}">${fmt.num(g.rating, 1)}</b>
               <span class="hint">和 ${g.agari ?? "-"}/${g.kyoku ?? "-"} · 铳 ${g.houjuu ?? "-"} · ${fmt.signed(g.scoreDelta)}</span>
+              ${(g.decisions || []).length ? `<button type="button" class="row-link" data-review="${g.uuid}">复盘</button>` : "<span></span>"}
             </div>`
           )
           .join("")

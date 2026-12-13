@@ -86,15 +86,16 @@ export function renderAll() {
     (s.n > 0 && s.n < SMALL_SAMPLE ? ` · <b>样本少，比例波动大</b>` : "");
 
   renderKpis(rows);
-  renderStats(rows);
-  renderRecent(rows);
-  renderTable(rows);
-
   if (state.view === "overview") {
+    renderStats(rows);
+    renderRecent(rows);
     renderBaseline(rows);
     renderRankChart(rows);
     const rankTrend = renderRankTrend(rows);
     renderRankTrendNote(rows, rankTrend);
+  }
+  if (state.view === "games") {
+    renderTable(rows);
   }
   if (state.view === "trend") {
     renderTrend(rows);
@@ -180,6 +181,7 @@ export function refreshCharts() {
 // 否则每切一次就多一层监听，一次点击会触发多次重渲染。
 let roomHost = null;
 let timeMenuBound = false;
+let drawerEscBound = false;
 
 // 数据集只抓了南场（SAPK 模式 9/12/16），所以房间标签统一带「南」。
 // 将来把东场（8/11/15）也抓进来时，这里要改成按每局的 mode 取标签，
@@ -428,19 +430,21 @@ export function initFilters() {
     })
   );
 
-  // 对局表的「复盘」：直接带着这局的 uuid 落到复盘视图。
-  // 复盘页那个下拉仍然保留——它负责在复盘页内换局，不用退回表格。
-  on("gamesTable", "click", (e) => {
-    const btn = e.target.closest("[data-review]");
-    if (!btn) return;
-    state.reviewMode = "game";
-    state.reviewKind = "all";
-    state.decisionUuid = btn.dataset.review;
-    switchView("review");
-    renderAll();
-    refreshCharts();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  });
+  // 对局表 / 最近对局 / 诊断背离列表的「复盘」：统一跳转到该局逐手复盘。
+  ["gamesTable", "recentList", "divergeGoodList", "divergeBadList"].forEach((id) =>
+    on(id, "click", (e) => {
+      const btn = e.target.closest("[data-review]");
+      if (!btn) return;
+      state.reviewMode = "game";
+      state.reviewKind = "all";
+      state.reviewExpanded = false;
+      state.decisionUuid = btn.dataset.review;
+      switchView("review");
+      renderAll();
+      refreshCharts();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    })
+  );
 
   on("statTabs", "click", (e) => {
     const btn = e.target.closest(".sub-tab");
@@ -485,18 +489,32 @@ export function initFilters() {
   });
 
   const drawer = document.getElementById("drawer");
+  const closeDrawer = () => {
+    if (!drawer) return;
+    drawer.classList.remove("is-open");
+    drawer.setAttribute("aria-hidden", "true");
+  };
   on("methodBtn", "click", () => {
     if (!drawer) return;
     drawer.classList.add("is-open");
     drawer.setAttribute("aria-hidden", "false");
   });
-  on("drawerClose", "click", () => {
-    if (!drawer) return;
-    drawer.classList.remove("is-open");
-    drawer.setAttribute("aria-hidden", "true");
+  on("drawerClose", "click", closeDrawer);
+  on("drawer", "click", (e) => {
+    if (e.target === drawer) closeDrawer();
   });
+  if (!drawerEscBound) {
+    drawerEscBound = true;
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && drawer?.classList.contains("is-open")) closeDrawer();
+    });
+  }
 
-  window.onresize = refreshCharts;
+  let resizeTimer = 0;
+  window.onresize = () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(refreshCharts, 120);
+  };
 }
 
 /* ------------------------------ 数据集装载 ------------------------------ */

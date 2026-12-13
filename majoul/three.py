@@ -39,7 +39,7 @@ from pathlib import Path
 
 import requests
 
-from .config import WEB_DIR
+from .config import ROOT, WEB_DIR
 from .rankpts import (
     DAN_MAJOR,
     LEVEL_FLOOR,
@@ -210,9 +210,13 @@ def load_games(path: Path) -> list[dict]:
         for row in csv.DictReader(handle):
             if not row.get("uuid"):
                 continue
+            raw_score = (row.get("score") or "").strip()
+            raw_rank = (row.get("rank") or "").strip()
+            if not raw_score or not raw_rank:
+                continue
             try:
-                score = int(row.get("score") or 0)
-                rank = int(row.get("rank") or 0)
+                score = int(raw_score)
+                rank = int(raw_rank)
             except ValueError:
                 continue
             parts = dan_parts((row.get("dan") or "").strip())
@@ -326,7 +330,7 @@ def build(
     if not rooms:
         raise SystemExit(f"牌谱屋没有 {player_id} 的三麻记录")
 
-    games = load_games((data_dir or Path("data") / str(player_id)) / "paipu_list_3p.csv")
+    games = load_games((data_dir or ROOT / "data" / str(player_id)) / "paipu_list_3p.csv")
     segments = _segments(games) if games else []
 
     # 清单与聚合对账：两边局数不一致，说明列表没抓全（虚拟表格漏行），

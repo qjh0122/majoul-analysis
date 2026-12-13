@@ -41,7 +41,7 @@ def build(dataset: Path, out: Path = REPORT_FILE) -> Path:
     html = html.replace(
         tag,
         "<script>window.__DATASET__ = "
-        + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        + json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
         + ";</script>\n<script>\n"
         + app
         + "\n</script>",

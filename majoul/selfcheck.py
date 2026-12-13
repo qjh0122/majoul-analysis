@@ -80,7 +80,7 @@ def find_changepoint(series: np.ndarray, min_window: int = DEFAULT_MIN_WINDOW) -
     if n < min_window * 2:
         return best
 
-    for i in range(min_window, n - min_window):
+    for i in range(min_window, n - min_window + 1):
         before, after = series[:i], series[i:]
         delta = float(np.mean(after) - np.mean(before))
         if delta <= 0:
@@ -134,7 +134,10 @@ def _variance_drop(before: np.ndarray, after: np.ndarray) -> dict:
     var_before = float(np.var(before, ddof=1))
     var_after = float(np.var(after, ddof=1))
     if var_after == 0:
-        f_stat, p_value, ratio = float("inf"), 0.0, float("inf")
+        if var_before == 0:
+            f_stat, p_value, ratio = 1.0, 1.0, 1.0
+        else:
+            f_stat, p_value, ratio = float("inf"), 0.0, float("inf")
     else:
         f_stat = var_before / var_after
         p_value = float(stats.f.sf(f_stat, len(before) - 1, len(after) - 1))

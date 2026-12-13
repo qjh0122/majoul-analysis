@@ -111,19 +111,46 @@ def audit(data_dir: Path = DATA_ROOT, dataset: Path | None = None) -> Report:
         if not missing and not orphan:
             rep.fact(f"{label} {len(ids)}/{len(paipu)} 覆盖 ✓")
 
+    # 四维决策画像：文件存在时核对全量覆盖，缺失时给提醒（兼容旧数据夹具）
+    skills_path = data_dir / "mortal_skills.csv"
+    if skills_path.exists():
+        sk_ids = {r["uuid"] for r in _rows(skills_path)[1]}
+        sk_miss = len(set(paipu) - sk_ids)
+        sk_orphan = len(sk_ids - set(paipu))
+        if sk_miss:
+            rep.error(f"四维画像 缺 {sk_miss} 局")
+        if sk_orphan:
+            rep.error(f"四维画像 有 {sk_orphan} 条孤儿 uuid")
+        if not sk_miss and not sk_orphan:
+            rep.fact(f"四维画像 {len(sk_ids)}/{len(paipu)} 覆盖 ✓")
+    elif tables["逐手偏离"]:
+        rep.warn("缺少 mortal_skills.csv（四维决策画像），运行 python -m majoul decisions --refresh 可免费补齐")
+
     results = {r["uuid"]: r for r in tables["评分结果"]}
     stats = {r["uuid"]: r for r in tables["牌效率"]}
+
+    def _as_int(val) -> int | None:
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return None
 
     # 数值一致性：顺位必须完全对上；点数差 1000 是已知的立棒口径差异
     score_gap = []
     for uuid, p in paipu.items():
+        pr, ps = _as_int(p.get("rank")), _as_int(p.get("score"))
+        if pr is None or ps is None:
+            rep.error(f"{uuid} 牌谱清单缺少有效顺位或点数：rank={p.get('rank')!r} score={p.get('score')!r}")
+            continue
         if uuid in stats:
-            if int(stats[uuid]["final_rank"]) != int(p["rank"]):
+            sr, ss = _as_int(stats[uuid].get("final_rank")), _as_int(stats[uuid].get("final_score"))
+            if sr != pr:
                 rep.error(f"{uuid} 顺位不一致：stats={stats[uuid]['final_rank']} paipu={p['rank']}")
-            gap = int(stats[uuid]["final_score"]) - int(p["score"])
-            if gap:
-                score_gap.append((uuid, gap))
-            if int(stats[uuid]["kyokus"] or 0) <= 0:
+            if ss is not None:
+                gap = ss - ps
+                if gap:
+                    score_gap.append((uuid, gap))
+            if (_as_int(stats[uuid].get("kyokus")) or 0) <= 0:
                 rep.error(f"{uuid} 牌效率没有局数")
     if score_gap:
         gaps = {g for _, g in score_gap}
@@ -158,8 +185,8 @@ def audit(data_dir: Path = DATA_ROOT, dataset: Path | None = None) -> Report:
     checks = {
         "startTime": lambda g, p: g["startTime"] and g["startTime"][:10].replace("-", "/") == p["start_time"][:10].replace("-", "/"),
         "room": lambda g, p: g["room"] == p["room"],
-        "rank": lambda g, p: g["rank"] == int(p["rank"]),
-        "scoreDelta": lambda g, p: g["scoreDelta"] == int(p["score"]) - 25000,
+        "rank": lambda g, p: g["rank"] == _as_int(p.get("rank")),
+        "scoreDelta": lambda g, p: _as_int(p.get("score")) is not None and g["scoreDelta"] == _as_int(p.get("score")) - 25000,
         "dan": lambda g, p: g["dan"] == (p["dan"] or None),
         "rating": lambda g, p: g["rating"] == (float(results[g["uuid"]]["rating"]) if g["uuid"] in results and results[g["uuid"]]["rating"] else None),
     }

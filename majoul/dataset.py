@@ -135,15 +135,15 @@ def load_junme(data_dir: Path) -> dict[str, list[list[int]]]:
     分母是决策数，不是局数。早巡每一步都在做选择、晚巡可能整巡只摸切一次，
     用局数当分母会把「决策密度」的差异读成「偏离倾向」。
     """
-    out: dict[str, list[list[int]]] = {}
+    by_uuid: dict[str, dict[int, list[int]]] = {}
     for row in read_csv(data_dir / "mortal_junme.csv"):
         junme = to_int(row.get("junme"))
         decisions = to_int(row.get("decisions"))
         deviations = to_int(row.get("deviations"))
         if junme is None or not decisions:
             continue
-        out.setdefault(row["uuid"], []).append([junme, decisions, deviations or 0])
-    return out
+        by_uuid.setdefault(row["uuid"], {})[junme] = [junme, decisions, deviations or 0]
+    return {u: [m[j] for j in sorted(m)] for u, m in by_uuid.items()}
 
 
 

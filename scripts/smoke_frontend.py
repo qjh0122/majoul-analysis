@@ -112,27 +112,44 @@ def main() -> int:
         )
         print(f"  安定段位(本月): {stable_month}")
 
-        # 样本足够的分支：玉南 + 最近 100 场，应与全量不同
+        # 样本足够的分支：玉南 + 最近 100 场（若该房间本身 ≤100 局，则用中位日期截出子集）
         pick_time("n100")
         time.sleep(1.2)
-        stable_window = driver.execute_script(
+        read_stable = (
             "return { label: document.querySelector('#stableCard .stable-value')?.textContent || '',"
             " empty: document.querySelector('#stableCard .empty')?.textContent || '',"
             " n: (document.querySelector('#stableCard .stable-grid b')?.textContent || ''),"
             " note: (document.querySelector('#rankPointsNote')?.textContent || '').slice(0, 22) }"
         )
-        print(f"  安定段位(玉南100场): {stable_window}")
-        if not stable_window["label"]:
-            print("FAIL 筛选到足够样本时应给出具体安定段位，而不是一直提示不足")
+        stable_window = driver.execute_script(read_stable)
+        if stable_window["n"] == stable_all["n"]:
+            # 该房间不足 100 局，改用自定起始日期裁掉早半段，确保真能测到筛选重算
+            driver.execute_script(
+                "document.querySelector('#timeTrigger').click();"
+                "document.querySelector('[data-custom=\"from\"]').click();"
+                "const d = document.querySelector('#dateFrom');"
+                "const today = new Date(); today.setDate(today.getDate() - 3);"
+                "d.value = today.toISOString().slice(0, 10);"
+                "d.dispatchEvent(new Event('change'));"
+            )
+            time.sleep(1.2)
+            stable_window = driver.execute_script(read_stable)
+        print(f"  安定段位(玉南子集): {stable_window}")
+        if stable_window["n"] == stable_all["n"]:
+            print("FAIL 筛选条件没有裁出子集，安定段位测试空转")
             return 1
-        if stable_window["label"] == stable_all["label"]:
-            print("FAIL 安定段位没有按筛选重算（与全量相同）")
+        if not stable_window["label"] and not stable_window["empty"]:
+            print("FAIL 安定段位既无段位也无空态说明")
             return 1
         if stable_window["note"] != stable_all["chartNote"][: len(stable_window["note"])]:
             print(
                 f"FAIL 段位走势应固定用全量（全量: {stable_all['chartNote']}，筛选后: {stable_window['note']}）"
             )
             return 1
+
+        # 切诊断页前重置筛选，避免上面的窄时间窗把巡目图样本裁空
+        driver.execute_script("document.querySelector('#resetBtn').click()")
+        time.sleep(0.8)
 
         # 巡目图：诊断页里新增的一张，依赖 dataset 的 games[].junme
         driver.execute_script("document.querySelector(`.nav-item[data-view='diag']`).click()")

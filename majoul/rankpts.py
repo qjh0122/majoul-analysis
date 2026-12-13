@@ -131,7 +131,7 @@ def dan_parts(dan: str) -> tuple[int, int] | None:
         minor = int(dan[2])
     except ValueError:
         return None
-    return (major, minor) if major else None
+    return (major, minor) if major and 1 <= minor <= 3 else None
 
 
 def level_index(major: int, minor: int) -> int:
@@ -147,7 +147,7 @@ def max_point(major: int, minor: int) -> int:
 def starting_point(major: int, minor: int) -> int:
     if major == 1:
         return 0
-    return max_point(major, minor) / 2
+    return max_point(major, minor) // 2
 
 
 def penalty_point(major: int, minor: int, variant: str = "4p") -> int:
@@ -357,6 +357,8 @@ def search_stable_agg(
     seats = cfg["seats"]
     if len(rates) < seats or len(avgs) < seats:
         return {"insufficient": True, "reason": "room", "games": games, "room": room}
+    if not rates[seats - 1]:
+        return {"insufficient": True, "reason": "noFourth", "games": games, "room": room}
 
     def step_at(major: int, minor: int) -> dict | None:
         room_here = level_room(major, minor, room)

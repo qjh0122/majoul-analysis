@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 import time
 import unicodedata
@@ -139,10 +140,11 @@ def parse_row(raw: dict, player: str) -> dict | None:
     uuid = paipu.split("_a", 1)[0]
 
     score_match = re.search(r"\[(-?\d+)\]\s*$", target["text"])
-    score = int(score_match.group(1)) if score_match else 0
-
     rank_match = re.search(r"[1-4]", unicodedata.normalize("NFKC", raw.get("rank", "")))
-    rank = int(rank_match.group(0)) if rank_match else 0
+    if not score_match or not rank_match:
+        return None
+    score = int(score_match.group(1))
+    rank = int(rank_match.group(0))
 
     try:
         start = datetime.strptime(raw.get("date", "").strip(), "%Y/%m/%d %H:%M")
@@ -290,10 +292,12 @@ def save_records(path: Path, records: dict[str, dict]) -> int:
     existing.update(records)
 
     rows = sorted(existing.values(), key=lambda r: r["start_time"], reverse=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=FIELDS, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+    os.replace(tmp, path)
     print(f"\n已保存 {len(rows)} 场 → {path}", flush=True)
     return len(rows)
 

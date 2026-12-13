@@ -307,7 +307,7 @@ class MortalReviewer:
                         result.rating = round(float(review["rating"]) * 100, 2)
                     result.matches = review.get("total_matches")
                     result.total = review.get("total_reviewed")
-                    if result.matches and result.total:
+                    if result.matches is not None and result.total:
                         result.match_rate = round(result.matches / result.total * 100, 2)
                     if result.rating is not None:
                         return result

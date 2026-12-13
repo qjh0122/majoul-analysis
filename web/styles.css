@@ -223,7 +223,6 @@ html, body {
 }
 
 @media (max-width: 720px) {
-  .dataset-mobile { display: block; }
   /* 单列：四列布局在窄屏会折成 2×2 块，第三列整块掉到下一行还留一个空格 */
   .filter-menu {
     grid-template-columns: 1fr;
@@ -431,8 +430,8 @@ html, body {
 .kpi-value { font-size: 20px; font-weight: 600; letter-spacing: -.2px; margin-top: 2px; }
 .kpi-value small { font-size: 11.5px; font-weight: 400; color: var(--text-3); margin-left: 3px; }
 .kpi-foot { font-size: 11px; color: var(--text-3); margin-top: 3px; }
-.pos { color: var(--red); }
-.neg { color: var(--green); }
+.pos { color: var(--green); }
+.neg { color: var(--red); }
 
 /* ---------- 最近对局 ---------- */
 .recent { display: flex; flex-direction: column; }
@@ -489,16 +488,16 @@ html, body {
   display: inline-block; width: 18px; height: 18px; line-height: 18px;
   text-align: center; border-radius: 4px; font-size: 11px; font-weight: 600;
 }
-.rank-1 { background: var(--red-soft); color: var(--red); }
+.rank-1 { background: var(--green-soft); color: var(--green); }
 .rank-2 { background: #f3f0e6; color: #8a7020; }
 .rank-3 { background: #eef1f4; color: #5b5f66; }
-.rank-4 { background: var(--green-soft); color: var(--green); }
+.rank-4 { background: var(--red-soft); color: var(--red); }
 .empty { padding: 28px; text-align: center; color: var(--text-3); }
 
 /* ---------- 异常对局 ---------- */
 .anomaly { display: flex; flex-direction: column; gap: 6px; max-height: 248px; overflow: auto; }
 .anomaly-row {
-  display: grid; grid-template-columns: 1fr auto auto; gap: 8px;
+  display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px;
   align-items: center; padding: 7px 9px;
   border: 1px solid var(--border); border-radius: 7px; font-size: 12px;
   background: var(--surface-2);
@@ -587,6 +586,7 @@ html, body {
 .mobile-nav { display: none; }
 @media (max-width: 860px) {
   .sidebar { display: none; }
+  .dataset-mobile { display: block; }
   .mobile-nav {
     display: flex; gap: 3px;
     position: sticky; top: 0; z-index: 20;
@@ -595,8 +595,8 @@ html, body {
   }
   .mobile-nav .nav-item { flex: 1; text-align: center; padding: 8px 2px; font-size: 12px; }
   .main { padding: 14px; }
-  .recent-row { grid-template-columns: 82px 48px 40px 68px 1fr; }
-  .recent-row > :nth-child(6) { display: none; }
+  .recent-row { grid-template-columns: 82px 48px 34px 66px 1fr; gap: 6px; }
+  .recent-row > :nth-child(5), .recent-row > :nth-child(6) { display: none; }
 }
 
 /* ---------- 术语说明：hover / 点击展开 ----------
@@ -619,8 +619,8 @@ html, body {
 /* .sum-item span { display:block } 的特异性高于 .tip-body，会把浮层强行显示出来。
    用 .tip .tip-body 提高特异性，确保「默认隐藏」不被任何父级 span 规则覆盖。 */
 .tip .tip-body {
-  display: none; position: absolute; z-index: 40; left: 18px; top: calc(100% + 6px);
-  transform: translateX(-50%); width: max-content; max-width: 300px;
+  display: none; position: absolute; z-index: 40; left: 0; top: calc(100% + 6px);
+  width: max-content; max-width: min(300px, calc(100vw - 16px));
   padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: 8px;
   background: var(--surface, #fff); color: var(--text-2);
   box-shadow: 0 6px 20px rgba(0, 0, 0, .12);
@@ -674,11 +674,6 @@ html, body {
 .tile.is-expected { border-color: #1f6f5c; background: #ebf6f2; box-shadow: 0 0 0 1px rgba(31,111,92,.35); }
 .tile.is-actual.is-expected { border-color: #9a6b16; background: #fcf6e8; }
 .tip:hover .tip-body, .tip-mark[aria-expanded="true"] + .tip-body { display: block; }
-@media (max-width: 860px) {
-  /* 手机上 ? 通常在标签右端、靠近卡片右边缘：浮层要向左展开（right:0），
-     否则 290px 宽的浮层会向右溢出屏幕。82vw 上限兜底。 */
-  .tip .tip-body { left: auto; right: 0; transform: none; max-width: min(290px, 82vw); }
-}
 
 /* 细分指标默认折叠：牌谱屋靠分页签收敛，这里用 details 保持单页但同样简洁 */
 .eff-detail { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
@@ -693,6 +688,9 @@ html, body {
 .eff-grid--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 @media (max-width: 1100px) {
   .eff-grid--4, .eff-grid--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .eff-grid--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* 细分统计的独立页签：照牌谱屋的形态，当前页签用下划线强调 */

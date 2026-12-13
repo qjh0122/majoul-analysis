@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import subprocess
 import sys
 import time
@@ -72,10 +73,12 @@ def merge(data_dir: Path) -> int:
                 merged[row["uuid"]] = row
 
     target = data_dir / "mortal_results.csv"
-    with target.open("w", encoding="utf-8", newline="") as handle:
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=FIELDS, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(sorted(merged.values(), key=lambda r: r["start_time"], reverse=True))
+    os.replace(tmp, target)
 
     for path in [*data_dir.glob("mortal_results_w*.csv"), *data_dir.glob("_todo_*.csv")]:
         path.unlink(missing_ok=True)
@@ -133,11 +136,19 @@ def _watch(procs, todo_ids: set[str], data_dir: Path) -> None:
                 flush=True,
             )
     finally:
-        # Ctrl-C 时子进程是独立进程，不会跟着退出。不 terminate + wait 的话，
-        # 它们会继续占着浏览器和代解额度，Windows 下还会锁住分片文件导致 merge 失败。
+        # Ctrl-C 时子进程是独立进程，不会跟着退出。Windows 下还需杀整棵进程树，
+        # 否则子进程拉起的 msedge.exe 会死锁 .cache/browser/review-w*。
         for _, _, proc in procs:
             if proc.poll() is None:
-                proc.terminate()
+                if sys.platform == "win32":
+                    subprocess.run(
+                        ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                else:
+                    proc.terminate()
         for _, _, proc in procs:
             if proc.poll() is None:
                 try:
