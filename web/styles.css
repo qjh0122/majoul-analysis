@@ -629,6 +629,50 @@ html, body {
 }
 .tip-body b { font-weight: 600; color: var(--text); }
 .tip-body code { font-size: 11px; }
+
+/* ---------- 复盘：恶手榜与纯 CSS 牌面 ---------- */
+.review-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 12px;
+}
+.review-bar .sub-tabs { margin: 0; }
+.review-picker[hidden] { display: none; }
+.dec-head .dec-badges { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dec-head .dec-kind {
+  font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+  background: var(--surface, #fff); color: var(--text-2); border: 1px solid var(--border);
+}
+.dec-head .dec-qloss {
+  font-size: 11px; font-weight: 600; color: #b3372f;
+  font-variant-numeric: tabular-nums;
+}
+.dec-meta { font-size: 11px; color: var(--text-3); margin-top: 3px; }
+.review-more {
+  width: 100%; padding: 8px 12px; border-radius: var(--radius);
+  border: 1px dashed var(--border-strong); background: var(--surface, #fff);
+  color: var(--accent); font-size: 12px; font-family: inherit; cursor: pointer;
+}
+.review-more:hover { background: var(--surface-2, #f5f4ef); }
+.tile-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin: 6px 0; }
+.tile {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; height: 30px; padding: 0 3px;
+  border-radius: 4px; background: #fff; border: 1px solid #d7d5ce;
+  box-shadow: 0 1px 0 #e6e4dd; font-size: 12px; font-weight: 600; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.tile.suit-m { color: #b3372f; }
+.tile.suit-p { color: #1d5b9b; }
+.tile.suit-s { color: #1f6f5c; }
+.tile.suit-z { color: #2b2a27; }
+.tile.is-red { background: #fff6f5; border-color: #e4a39e; }
+.tile.is-red::after {
+  content: ""; position: absolute; top: 2px; right: 2px;
+  width: 4px; height: 4px; border-radius: 50%; background: #d93829;
+}
+.tile.is-actual { border-color: #b3372f; background: #fdecec; box-shadow: 0 0 0 1px rgba(179,55,47,.35); }
+.tile.is-expected { border-color: #1f6f5c; background: #ebf6f2; box-shadow: 0 0 0 1px rgba(31,111,92,.35); }
+.tile.is-actual.is-expected { border-color: #9a6b16; background: #fcf6e8; }
 .tip:hover .tip-body, .tip-mark[aria-expanded="true"] + .tip-body { display: block; }
 @media (max-width: 860px) {
   /* 手机上 ? 通常在标签右端、靠近卡片右边缘：浮层要向左展开（right:0），

@@ -731,6 +731,67 @@ export function renderDivergence(rows) {
     ` · 高评分四位 铳 ${gDeal}% 和 ${gWin}%（全局 ${aDeal}% / ${aWin}%）`;
 }
 
+/* ------------------------------ 四维决策画像 ------------------------------ */
+
+const SKILL_META = [
+  ["heqie", "一般何切", "场上无人立直时的出牌选择。"],
+  ["furo", "副露判断", "存在吃 / 碰 / 杠候选时的鸣牌或跳过决策。"],
+  ["riichi", "立直判断", "听牌出现立直候选时的立直或默听决策。"],
+  ["defense", "面对立直防守", "他家已立直且本人未听牌时的弃和或对攻选择。"],
+];
+
+export function renderSkillProfile(rows) {
+  const host = document.getElementById("skillStats");
+  const hint = document.getElementById("skillHint");
+  if (!host) return;
+
+  const totals = { heqie: [0, 0, 0], furo: [0, 0, 0], riichi: [0, 0, 0], defense: [0, 0, 0] };
+  let gamesWithSkills = 0;
+  for (const g of rows) {
+    if (!g.skills) continue;
+    gamesWithSkills += 1;
+    for (const [k] of SKILL_META) {
+      const cell = g.skills[k];
+      if (!cell) continue;
+      totals[k][0] += cell[0] || 0;
+      totals[k][1] += cell[1] || 0;
+      totals[k][2] += cell[2] || 0;
+    }
+  }
+  const sumD = Object.values(totals).reduce((a, c) => a + c[0], 0);
+  if (hint) hint.textContent = sumD ? `${gamesWithSkills} 局 · ${fmt.int(sumD)} 次决策` : "";
+  if (!sumD) {
+    host.innerHTML = `<div class="empty">暂无四维决策画像，运行 python -m majoul decisions --refresh 可免费回填。</div>`;
+    return;
+  }
+
+  // 找出决策数 ≥ 20 且一致率最低的一项标为短板（红字提示）
+  let worstKey = null;
+  let worstRate = Infinity;
+  for (const [k] of SKILL_META) {
+    const [d, m] = totals[k];
+    if (d >= 20) {
+      const r = m / d;
+      if (r < worstRate) {
+        worstRate = r;
+        worstKey = k;
+      }
+    }
+  }
+
+  const items = SKILL_META.map(([k, label, desc]) => {
+    const [d, m, ql] = totals[k];
+    const rate = d ? (m / d) * 100 : null;
+    const avgLoss = d ? ql / d : null;
+    const cls = k === worstKey ? "neg" : "";
+    const sub = d
+      ? `均 Q 损 ${avgLoss.toFixed(3)} · ${fmt.int(d)} 次` + (k === worstKey ? " · 短板" : "")
+      : "无样本";
+    return [label, fmt.pct(rate), sub, cls, desc];
+  });
+  host.innerHTML = `<div class="eff-grid eff-grid--4">${items.map(effItem).join("")}</div>`;
+}
+
 /* ------------------------------ 坐席顺位对照 ------------------------------ */
 
 const SEAT_NAMES = ["东起", "南起", "西起", "北起"];
@@ -842,19 +903,75 @@ export function renderTable(rows) {
 
 /* ------------------------------ 逐手复盘 ------------------------------ */
 
-// 只展示每局 Mortal 最有把握的 3 次偏离，不是完整逐手流水。
-// 全量约 7 万条决策，塞进数据集会让载荷翻倍，而绝大多数本来就与最优解一致。
+// 纯 CSS 麻将牌面渲染：零图片依赖，离线 report.html 同样清晰可读。
+const KIND_LABEL = { heqie: "何切", furo: "副露", riichi: "立直", defense: "防守" };
+const HONOR_CN = { E: "东", S: "南", W: "西", N: "北", P: "白", F: "发", C: "中" };
+const SUIT_CN = { m: "万", p: "筒", s: "索" };
+
+function parseDiscardTile(actionText) {
+  const m = String(actionText || "").match(/^打\s+([1-9][mps]r?|[ESWNPFC])/);
+  return m ? m[1] : "";
+}
+
+function renderTiles(tehai, actualText, expectedText) {
+  const raw = String(tehai || "").trim().split(/\s+/).filter(Boolean);
+  if (!raw.length) return `<div class="dec-hand">手牌 -</div>`;
+  const actTile = parseDiscardTile(actualText);
+  const expTile = parseDiscardTile(expectedText);
+  let actUsed = false;
+  let expUsed = false;
+
+  const html = raw
+    .map((code) => {
+      const isRed = code.endsWith("r");
+      const base = isRed ? code.slice(0, -1) : code;
+      let suit = "z";
+      let face = HONOR_CN[base] || base;
+      if (/^[1-9][mps]$/.test(base)) {
+        suit = base[1];
+        face = `${base[0]}${SUIT_CN[suit]}`;
+      }
+      const cls = ["tile", `suit-${suit}`];
+      if (isRed) cls.push("is-red");
+      if (actTile && !actUsed && code === actTile) {
+        cls.push("is-actual");
+        actUsed = true;
+      }
+      if (expTile && !expUsed && code === expTile) {
+        cls.push("is-expected");
+        expUsed = true;
+      }
+      return `<span class="${cls.join(" ")}" title="${code}">${face}</span>`;
+    })
+    .join("");
+  return `<div class="tile-row">${html}</div>`;
+}
 
 export function renderDecisions(rows) {
   const select = document.getElementById("decisionGame");
+  const picker = document.getElementById("reviewPicker");
   const host = document.getElementById("decisionList");
   const hint = document.getElementById("decisionHint");
   const meta = document.getElementById("decisionMeta");
   const note = document.getElementById("decisionNote");
+  const modeTabs = document.getElementById("reviewTabs");
+  const kindHost = document.getElementById("reviewKindFilter");
   if (!select || !host) return;
+
+  if (modeTabs) {
+    modeTabs.querySelectorAll(".sub-tab").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.rmode === state.reviewMode)
+    );
+  }
+  if (kindHost) {
+    kindHost.querySelectorAll(".chip").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.rkind === state.reviewKind)
+    );
+  }
 
   const withDec = rows.filter((g) => (g.decisions || []).length);
   if (!withDec.length) {
+    if (picker) picker.hidden = true;
     select.innerHTML = `<option value="">当前筛选下无逐手数据</option>`;
     host.innerHTML = `<div class="empty">当前筛选下没有可复盘的偏离决策</div>`;
     if (meta) meta.textContent = "";
@@ -862,6 +979,65 @@ export function renderDecisions(rows) {
     return;
   }
 
+  const kyokuName = (k, h) => {
+    const v = k || 0;
+    return `${["东", "南", "西", "北"][Math.floor(v / 4)]}${(v % 4) + 1}局${h ? ` · ${h}本场` : ""}`;
+  };
+
+  const cardHtml = (d, game = null) => {
+    const kLbl = KIND_LABEL[d.kind] || "何切";
+    const qTxt = d.qLoss != null ? `<span class="dec-qloss">Q 损 −${Number(d.qLoss).toFixed(3)}</span>` : "";
+    const gMeta = game
+      ? `<span class="dim">${fmt.date(game.startTime)} · ${roomName(game)} · ${game.rank}位</span>` +
+        (game.reportUrl ? ` · <a href="${game.reportUrl}" target="_blank" rel="noreferrer">报告</a>` : "")
+      : "";
+    return `<div class="decision-row">
+      <div class="dec-head">
+        <b>${kyokuName(d.kyoku, d.honba)} · 第 ${d.junme} 巡</b>
+        <span class="dec-badges"><span class="dec-kind">${kLbl}</span>${qTxt}<span>向听 ${d.shanten ?? "-"} · 把握 ${d.confidence === null ? "-" : fmt.pct(d.confidence * 100, 1)}</span></span>
+      </div>
+      ${gMeta ? `<div class="dec-meta">${gMeta}</div>` : ""}
+      ${renderTiles(d.tehai, d.actual, d.expected)}
+      <div class="dec-actions">
+        <span class="actual">实际 ${d.actual}</span>
+        <span class="expected">建议 ${d.expected}</span>
+      </div>
+    </div>`;
+  };
+
+  const kindOk = (d) => state.reviewKind === "all" || (d.kind || "heqie") === state.reviewKind;
+
+  if (state.reviewMode === "global") {
+    if (picker) picker.hidden = true;
+    const pool = [];
+    for (const g of withDec) {
+      for (const d of g.decisions || []) {
+        if (kindOk(d)) pool.push({ d, g });
+      }
+    }
+    pool.sort((a, b) => {
+      const qa = a.d.qLoss ?? -1;
+      const qb = b.d.qLoss ?? -1;
+      if (qb !== qa) return qb - qa;
+      return (b.d.confidence || 0) - (a.d.confidence || 0);
+    });
+    const top = pool.slice(0, 30);
+    const shown = state.reviewExpanded ? top : top.slice(0, 10);
+    const moreBtn =
+      top.length > 10
+        ? `<button type="button" class="review-more" data-review-expand="1">${
+            state.reviewExpanded ? "收起为前 10 条" : `展开其余 ${top.length - 10} 条（共 Top ${top.length}）`
+          }</button>`
+        : "";
+    host.innerHTML = shown.length
+      ? shown.map(({ d, g }) => cardHtml(d, g)).join("") + moreBtn
+      : `<div class="empty">当前类型下没有匹配的偏离决策</div>`;
+    if (hint) hint.textContent = `跨 ${withDec.length} 局 · Top ${top.length} 恶手`;
+    if (note) note.textContent = `每局取前 3 条汇总 · 按 Q 值损失排序`;
+    return;
+  }
+
+  if (picker) picker.hidden = false;
   const chosen = withDec.find((g) => g.uuid === state.decisionUuid) || withDec[0];
   state.decisionUuid = chosen.uuid;
 
@@ -874,38 +1050,24 @@ export function renderDecisions(rows) {
     )
     .join("");
 
+  const allDec = chosen.decisions || [];
+  const list = allDec.filter(kindOk);
   if (meta) {
+    const countTxt =
+      state.reviewKind === "all"
+        ? `${list.length} 次偏离`
+        : `显示 ${list.length} / 共 ${allDec.length} 次偏离`;
     meta.innerHTML =
-      `${chosen.decisions.length} 次偏离` +
+      countTxt +
       (chosen.reportUrl ? ` · <a href="${chosen.reportUrl}" target="_blank" rel="noreferrer">查看完整报告</a>` : "");
   }
 
-  const kyokuName = (k, h) => {
-    const v = k || 0;
-    return `${["东", "南", "西", "北"][Math.floor(v / 4)]}${(v % 4) + 1}局${h ? ` · ${h}本场` : ""}`;
-  };
-
-  host.innerHTML = chosen.decisions
-    .map(
-      (d) => `<div class="decision-row">
-        <div class="dec-head">
-          <b>${kyokuName(d.kyoku, d.honba)} · 第 ${d.junme} 巡</b>
-          <span>向听 ${d.shanten ?? "-"} · Mortal 把握 ${d.confidence === null ? "-" : fmt.pct(d.confidence * 100, 1)}</span>
-        </div>
-        <div class="dec-hand">手牌 ${d.tehai || "-"}</div>
-        <div class="dec-actions">
-          <span class="actual">实际 ${d.actual}</span>
-          <span class="expected">建议 ${d.expected}</span>
-        </div>
-      </div>`
-    )
-    .join("");
+  host.innerHTML = list.length
+    ? list.map((d) => cardHtml(d)).join("")
+    : `<div class="empty">本局该类型下无偏离决策</div>`;
 
   if (hint) hint.textContent = `当前筛选下 ${withDec.length} 局有逐手摘要`;
-  if (note) {
-    // 「把握」是什么、为什么只留 3 条、为什么不在页面里渲染牌桌，都在标题的 ? 里
-    note.textContent = `每局最多 3 条 · 按 Mortal 把握排序`;
-  }
+  if (note) note.textContent = `每局最多 3 条 · 按 Q 值损失排序`;
 }
 
 /* ------------------------------ 视图调度 ------------------------------ */

@@ -249,9 +249,22 @@
       <div class="card">
         <div class="card-head">
           <h2>逐手复盘</h2>
-          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看逐手复盘的口径说明" aria-expanded="false">?</button><span class="tip-body">取 Mortal 报告里 <code>is_equal = false</code> 的决策，每局只留最有把握的 3 条，按置信度排序。<b>「把握」是 Mortal 对首选动作的 prob，不是「你打错了的概率」</b>；是否该改打法要结合当时的点棒状况。页面不渲染完整牌桌，逐手全景点「查看完整报告」。跟随顶部筛选器变化。</span></span> <span id="decisionHint"></span></span>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看逐手复盘的口径说明" aria-expanded="false">?</button><span class="tip-body">取 Mortal 报告里 <code>is_equal = false</code> 的决策，每局优先按 <b>Q 值损失</b>（<code>best_q − actual_q</code>）保留最痛的 3 条。全局恶手榜跨全部筛选对局按 Q 损汇总 Top 30，可按决策类型过滤；手牌红框为实际打牌、绿框为建议打牌。跟随顶部筛选器变化。</span></span> <span id="decisionHint"></span></span>
         </div>
-        <div class="review-picker">
+        <div class="review-bar">
+          <div class="sub-tabs" id="reviewTabs">
+            <button class="sub-tab is-active" type="button" data-rmode="global">全局恶手榜</button>
+            <button class="sub-tab" type="button" data-rmode="game">按对局查看</button>
+          </div>
+          <div class="filter-group" id="reviewKindFilter">
+            <button class="chip is-active" type="button" data-rkind="all">全部</button>
+            <button class="chip" type="button" data-rkind="heqie">何切</button>
+            <button class="chip" type="button" data-rkind="furo">副露</button>
+            <button class="chip" type="button" data-rkind="riichi">立直</button>
+            <button class="chip" type="button" data-rkind="defense">防守</button>
+          </div>
+        </div>
+        <div class="review-picker" id="reviewPicker">
           <label for="decisionGame">选择对局</label>
           <select id="decisionGame" class="select"></select>
           <span class="hint" id="decisionMeta"></span>
@@ -314,6 +327,13 @@
           </div>
         </div>
         <p class="note" id="divergeNote"></p>
+      </div>
+      <div class="card" id="skillCard">
+        <div class="card-head">
+          <h2>四维决策画像</h2>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看四维决策画像的口径说明" aria-expanded="false">?</button><span class="tip-body">将本人的全部 Mortal 决策互斥归为四类：<b>一般何切</b>（无人立直出牌）、<b>副露判断</b>（有吃碰杠选项）、<b>立直判断</b>（有立直选项）、<b>面对立直防守</b>（他家已立直且本人未听牌）。同时看一致率与平均 Q 值损失，定位最影响胜率的技术短板。</span></span> <span id="skillHint"></span></span>
+        </div>
+        <div class="summary efficiency detail-stats" id="skillStats"></div>
       </div>
       <div class="card" id="seatCard">
         <div class="card-head">
@@ -409,8 +429,9 @@
       跨房间时顺位率沿用主房间的实测值、<b>不做折减</b>，所以结果是「按现在这个顺位结构一直打」的上界——对手变强后一位率会降，实际到不了那么高。它是滚动快照，换时间段重算会变；不足 20 局不显示。</p>
       <h3>过程 × 结果</h3>
       <p>同一份数据里，和了率与顺位的 Spearman ρ 约为 −0.71、放铳率约 +0.43，而 Rating 只有约 0。评分衡量「每一步是否最优」，不衡量「这局赢没赢」，两者本来就不是一回事。四象限按当前样本的中位数切分，格内是平均顺位；Rating 一侧保留等频分箱作为对照。不用线性回归，是因为「按 Rating 排序后再做 OLS」会破坏样本独立性——同一份数据里，窗口取 50 时斜率为 −8.6（p=0.84），取 100 时变成 −181（p&lt;0.001），结论随参数翻转，不能作为结论输出。</p>
-      <h3>逐手复盘</h3>
-      <p>从 Mortal 报告的 <code>entries</code> 里取 <code>is_equal = false</code> 的决策，每局只留最有把握的 3 条。<br>「把握」是 Mortal 对首选动作的 prob，不是「你打错了的概率」；是否该改打法要结合当时的点棒状况。完整逐手画面请点「查看完整报告」。</p>
+      <h3>逐手复盘与四维决策画像</h3>
+      <p>从 Mortal 报告的 <code>entries</code> 里取 <code>is_equal = false</code> 的决策，每局按 <b>Q 值损失</b>（<code>best_q − actual_q</code>）留前 3 条；复盘页默认展示当前筛选下的全局恶手榜 Top 30，也可切回按对局查看或按类型筛选。手牌以纯 CSS 麻将牌面渲染，红框标实际打牌、绿框标推荐打牌。<br>
+      四维决策画像将本人全部决策互斥归入<b>一般何切 / 副露判断 / 立直判断 / 面对立直防守</b>四类，分别统计一致率与平均 Q 损，自动标出短板。「把握」仍是 Mortal 对首选动作的 prob，完整逐手画面请点「查看完整报告」。</p>
       <h3>过程与结果背离</h3>
       <p>取 Rating 前后四分位：高评分却四位、低评分却一位的局，才是复盘收益最高的样本。比「评分偏离滚动中位 2σ」更有用——后者挑出来的多半只是评分波动。列表按放铳率排序：同样是高评分四位，铳得多的局更值得先看。</p>
       <h3>自查报告</h3>

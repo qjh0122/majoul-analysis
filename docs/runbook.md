@@ -27,10 +27,12 @@ cp .env.example .env
 ### 0. 日常更新：一条命令
 
 ```bash
-python -m majoul sync --player-id <ID> --modes 12,9 --no-report
+python -m majoul sync --player-id <ID> --auto-modes --with-3p --no-report
 ```
 
 - `--player-id` 换人不用改 `.env`；数据目录按 ID 取 `data/<ID>`，显示名沿用已有数据集里的名字
+- `--auto-modes` 会先免费查牌谱屋聚合接口，只抓远端局数大于本地清单的房间，省掉空房间超时；也可以用 `--modes 12,9` 手动指定
+- `--with-3p` 在四麻同步完成后自动增量探测并同步三麻清单与数据集，最后重建索引
 - 房间码跟着段位走：金南 `9`、玉南 `12`、王座 `16`；对应的东风战是 `8`、`11`、`15`。
   **东场不能省**：段位分是一条连续的曲线，漏了东场那几局，曲线会在原地多出几个点、甚至
   「超满点还没升段」（2026-12-10 用户就是这样发现的）。东场有单独的加算表（金东一位 40、
@@ -138,8 +140,8 @@ python -m majoul reports
 python -m majoul decisions
 ```
 
-- 从同一份报告 JSON 的 `review.kyokus[].entries` 提取**全量** `is_equal = false` 的偏离写入 `mortal_decisions.csv`，同时按巡目写入决策数与偏离数到 `mortal_junme.csv`。
-- 截断到每局 3 条是在 `dataset` 阶段进前端载荷时做的，这样既控制载荷体积，又不影响全量巡目统计口径。
+- 从同一份报告 JSON 的 `review.kyokus[].entries` 提取**全量** `is_equal = false` 的偏离写入 `mortal_decisions.csv`（含真实 EV/Q 值损失 `q_loss` 与四维分类 `kind`），同时写入巡目统计 `mortal_junme.csv` 与四维决策画像 `mortal_skills.csv`（何切 / 副露 / 立直 / 防守）。
+- 截断到每局 3 条（按 `q_loss` 优先排序）是在 `dataset` 阶段进前端载荷时做的，这样既控制载荷体积，又不影响全量巡目与四维画像统计口径。
 - 中断可续跑；报告 JSON 结构变化时加 `--refresh` 重取即可，不消耗额度。
 
 ### 2.7 段位基准（可选，不花钱）
@@ -193,8 +195,9 @@ data/<ID>/
 ├─ paipu_list_3p.csv    三麻清单：字段同上（来自 ikeda.sapk.ch）
 ├─ mortal_results.csv   评分：rating / match_rate / 决策数 / 报告链接
 ├─ mortal_stats.csv     牌效率：局数 / 和了 / 放铳（次与小局）/ 自摸 / 立直 / 副露 / 点数
-├─ mortal_decisions.csv 逐手偏离（全量）：巡目 / 手牌 / 实际 / 建议 / 置信度
-└─ mortal_junme.csv     巡目统计：每局各巡决策数 / 偏离数
+├─ mortal_decisions.csv 逐手偏离（全量）：巡目 / 手牌 / 实际 / 建议 / 置信度 / Q 损 / 决策分类
+├─ mortal_junme.csv     巡目统计：每局各巡决策数 / 偏离数
+└─ mortal_skills.csv    四维决策画像：每局何切 / 副露 / 立直 / 防守决策数、一致数与 Q 损和
 ```
 
 `data/`、`report.html`、`web/data/dataset.json` 都是本地产物，已被 `.gitignore` 排除。

@@ -41,10 +41,14 @@ def _session() -> requests.Session:
 
 FIELDS = [
     "uuid", "kyoku", "honba", "junme",
-    "tehai", "actual", "expected", "confidence", "shanten",
+    "tehai", "actual", "expected", "confidence", "q_loss", "kind", "shanten",
 ]
 # 巡目统计表：junme → 决策数 / 偏离数
 JUNME_FIELDS = ["uuid", "junme", "decisions", "deviations"]
+# 四维决策画像：kind → 决策数 / 一致数 / Q 损和
+SKILL_FIELDS = ["uuid", "kind", "decisions", "matches", "q_loss_sum"]
+SKILL_KINDS = ("heqie", "furo", "riichi", "defense")
+_CALL_TYPES = {"chi", "pon", "daiminkan", "kakan", "ankan"}
 
 
 def action_text(action: dict) -> str:
@@ -61,32 +65,130 @@ def action_text(action: dict) -> str:
     return f"{names.get(kind, kind)} {pai}".strip()
 
 
-def derive(doc: dict) -> dict:
-    """返回 ``{"deviations": [...], "junme": [[巡目, 决策数, 偏离数], ...]}``。
+def _kyoku_reach_turns(doc: dict, seat: int | None) -> list[tuple[int | None, int | None]]:
+    """从 mjai_log 提取每一小局的（对手最早立直巡目, 本人立直巡目），均为 0-based tsumo 计数。"""
+    out: list[tuple[int | None, int | None]] = []
+    in_kyoku = False
+    tsumo = 0
+    opp_r: int | None = None
+    self_r: int | None = None
+    for ev in doc.get("mjai_log") or []:
+        t = ev.get("type")
+        if t == "start_kyoku":
+            if in_kyoku:
+                out.append((opp_r, self_r))
+            in_kyoku = True
+            tsumo = 0
+            opp_r = None
+            self_r = None
+        elif not in_kyoku:
+            continue
+        elif t == "tsumo" and ev.get("actor") == seat:
+            tsumo += 1
+        elif t == "reach_accepted":
+            actor = ev.get("actor")
+            # reach_accepted 发生在某家打牌之后：若此时本人已摸过 k 次牌（tsumo=k），
+            # 本人下一次决策对应的 0-based junme 正好是 k（此前已打完 0..k-1 巡）
+            turn = tsumo
+            if actor == seat and self_r is None:
+                self_r = turn
+            elif actor != seat and opp_r is None:
+                opp_r = turn
+        elif t == "end_kyoku":
+            out.append((opp_r, self_r))
+            in_kyoku = False
+    if in_kyoku:
+        out.append((opp_r, self_r))
+    return out
 
-    两个列表都只统计本人的决策：``last_actor`` 是「这一步轮到谁做决定」，
-    同桌的偏离再多也和本人无关。
+
+def _action_key(action: dict) -> tuple:
+    return (
+        action.get("type") or "",
+        action.get("pai") or "",
+        tuple(action.get("consumed") or ()),
+    )
+
+
+def _q_loss(entry: dict, details: list[dict]) -> float:
+    """计算真实 EV/Q 值损失：best_q - actual_q（≥ 0）。"""
+    if entry.get("is_equal") or not details:
+        return 0.0
+    best_q = details[0].get("q_value")
+    if best_q is None:
+        return 0.0
+    actual_k = _action_key(entry.get("actual") or {})
+    actual_q = None
+    for item in details:
+        if _action_key(item.get("action") or {}) == actual_k:
+            actual_q = item.get("q_value")
+            break
+    if actual_q is None:
+        # 极少数低概率动作未完整列出，退回候选末尾作下界估计
+        actual_q = details[-1].get("q_value")
+    if actual_q is None:
+        return 0.0
+    return round(max(0.0, float(best_q) - float(actual_q)), 4)
+
+
+def _classify(entry: dict, details: list[dict], opp_reached: bool, self_reached: bool) -> str:
+    """将单步决策互斥归入四类：riichi / furo / defense / heqie。"""
+    types = {
+        (item.get("action") or {}).get("type")
+        for item in details
+    }
+    types.add((entry.get("actual") or {}).get("type"))
+    types.add((entry.get("expected") or {}).get("type"))
+    if "reach" in types:
+        return "riichi"
+    if types & _CALL_TYPES:
+        return "furo"
+    shanten = int(entry.get("shanten") or 0)
+    if opp_reached and not self_reached and shanten >= 1:
+        return "defense"
+    return "heqie"
+
+
+def derive(doc: dict) -> dict:
+    """返回 ``{"deviations": [...], "junme": [...], "skills": [...]}``。
+
+    ``review.kyokus[].entries`` 全部属于 ``player_id`` 本人的决策：
+    ``last_actor`` 是上一手动作的触发者（自摸回合为本人，吃/碰/大明杠判断为他家），
+    绝不能按 ``last_actor != seat`` 过滤，否则会丢掉全部鸣牌决策。
     """
     seat = doc.get("player_id")
     review = doc.get("review") or {}
     deviations: list[dict] = []
     # 巡目 → [决策数, 偏离数]；决策数含未偏离的，否则算不出「率」
     tally: dict[int, list[int]] = {}
+    # 四维决策画像：kind → [决策数, 一致数, Q 损和]
+    skill_tally: dict[str, list] = {k: [0, 0, 0.0] for k in SKILL_KINDS}
+    reach_turns = _kyoku_reach_turns(doc, seat)
 
-    for kyoku in review.get("kyokus") or []:
+    for k_idx, kyoku in enumerate(review.get("kyokus") or []):
+        opp_r, self_r = reach_turns[k_idx] if k_idx < len(reach_turns) else (None, None)
         for entry in kyoku.get("entries") or []:
-            if entry.get("last_actor") != seat:
+            raw_junme = int(entry.get("junme") or 0)
+            junme = raw_junme + 1
+            details = entry.get("details") or []
+            is_equal = bool(entry.get("is_equal"))
+            if not is_equal and not details:
+                # 没有候选项算不出置信度，不计入偏离；分母也不该算它
                 continue
-            junme = int(entry.get("junme") or 0) + 1
             cell = tally.setdefault(junme, [0, 0])
             cell[0] += 1
-            if entry.get("is_equal"):
+
+            opp_reached = opp_r is not None and raw_junme >= opp_r
+            self_reached = self_r is not None and raw_junme >= self_r
+            kind = _classify(entry, details, opp_reached, self_reached)
+            sc = skill_tally[kind]
+            sc[0] += 1
+            if is_equal:
+                sc[1] += 1
                 continue
-            details = entry.get("details") or []
-            if not details:
-                # 没有候选项算不出置信度，不计入偏离；分母也不该算它
-                cell[0] -= 1
-                continue
+
+            loss = _q_loss(entry, details)
+            sc[2] += loss
             cell[1] += 1
             conf = float(details[0].get("prob") or 0)
             tehai = ((entry.get("state") or {}).get("tehai") or [])
@@ -100,12 +202,15 @@ def derive(doc: dict) -> dict:
                     "actual": action_text(entry.get("actual") or {}),
                     "expected": action_text(entry.get("expected") or {}),
                     "confidence": round(conf, 4),
+                    "q_loss": loss,
+                    "kind": kind,
                     "shanten": int(entry.get("shanten") or 0),
                 }
             )
 
     junme = [[j, d, v] for j, (d, v) in sorted(tally.items()) if d > 0]
-    return {"deviations": deviations, "junme": junme}
+    skills = [[k, d, m, round(ql, 4)] for k, (d, m, ql) in skill_tally.items() if d > 0]
+    return {"deviations": deviations, "junme": junme, "skills": skills}
 
 
 def fetch(session: requests.Session, url: str) -> dict | None:
@@ -133,6 +238,18 @@ def append_rows(path: Path, fields: list[str], data: list[dict]) -> None:
         writer.writerows(data)
 
 
+def done_uuids(path: Path) -> set[str]:
+    """表头缺新字段时返回空集合，触发全量重取（避免新老 schema 混表）。"""
+    if not path.exists():
+        return set()
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        header = set(reader.fieldnames or [])
+        if not set(FIELDS).issubset(header):
+            return set()
+        return {row["uuid"] for row in reader if row.get("uuid")}
+
+
 def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = False) -> int:
     results = read_csv(data_dir / "mortal_results.csv")
     if not results:
@@ -140,13 +257,17 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = Fal
 
     out = data_dir / "mortal_decisions.csv"
     out_junme = data_dir / "mortal_junme.csv"
-    if refresh:
-        # 口径变了（比如从「每局 3 条」改成全量）必须重取，否则旧行永远留在表里
+    out_skills = data_dir / "mortal_skills.csv"
+    existing = read_csv(out)
+    done = done_uuids(out)
+    if refresh or (existing and not done) or (done and not out_skills.exists()):
+        # 口径或 schema 变了必须重取，否则旧行永远留在表里
         out.unlink(missing_ok=True)
         out_junme.unlink(missing_ok=True)
+        out_skills.unlink(missing_ok=True)
+        done = set()
         print("已清空旧的逐手表，全量重取", flush=True)
 
-    done = {row["uuid"] for row in read_csv(out)}
     todo = [r for r in results if r["uuid"] not in done and report_json_url(r.get("report_url"))]
     if limit:
         todo = todo[:limit]
@@ -158,6 +279,7 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = Fal
     started = time.time()
     rows: list[dict] = []
     junme_rows: list[dict] = []
+    skill_rows: list[dict] = []
     ok = 0
 
     def work(row: dict) -> tuple[str, dict] | None:
@@ -180,31 +302,28 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = Fal
                     # 占位用 junme=-1 标记：真实 junme 从 1 起，kyoku=0 却是合法的东一局，
                     # 拿 kyoku 当标记会把东一局的真实决策一起误删。
                     rows.append({field: "" for field in FIELDS} | {"uuid": uuid, "junme": -1})
-                # 巡目统计每局都写：零偏离局的分母同样是有效数据
+                # 巡目与四维技能统计每局都写：零偏离局的分母同样是有效数据
                 junme_rows.extend(
                     {"uuid": uuid, "junme": j, "decisions": d, "deviations": v}
                     for j, d, v in got["junme"]
+                )
+                skill_rows.extend(
+                    {"uuid": uuid, "kind": k, "decisions": d, "matches": m, "q_loss_sum": ql}
+                    for k, d, m, ql in got.get("skills") or []
                 )
                 ok += 1
             if n % 100 == 0:
                 rate = n / max(1e-9, time.time() - started) * 60
                 print(f"  [{n}/{len(todo)}] {rate:.0f} 局/分", flush=True)
 
-    def append(path: Path, fields: list[str], data: list[dict]) -> None:
-        new = not path.exists()
-        with path.open("a", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fields)
-            if new:
-                writer.writeheader()
-            writer.writerows(data)
-
     out.parent.mkdir(parents=True, exist_ok=True)
-    append(out, FIELDS, rows)
-    append(out_junme, JUNME_FIELDS, junme_rows)
+    append_rows(out, FIELDS, rows)
+    append_rows(out_junme, JUNME_FIELDS, junme_rows)
+    append_rows(out_skills, SKILL_FIELDS, skill_rows)
 
     print(
         f"\n完成：成功 {ok}/{len(todo)} 局，写入 {len(rows)} 条偏离、"
-        f"{len(junme_rows)} 条巡目统计，用时 {(time.time() - started) / 60:.1f} 分 → {out}",
+        f"{len(junme_rows)} 条巡目、{len(skill_rows)} 条技能统计，用时 {(time.time() - started) / 60:.1f} 分 → {out}",
         flush=True,
     )
     return 0

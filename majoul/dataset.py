@@ -121,6 +121,8 @@ def load_decisions(data_dir: Path) -> dict[str, list[dict]]:
                 "actual": row.get("actual") or "",
                 "expected": row.get("expected") or "",
                 "confidence": to_float(row.get("confidence")),
+                "qLoss": to_float(row.get("q_loss")),
+                "kind": row.get("kind") or "heqie",
                 "shanten": to_int(row.get("shanten")),
             }
         )
@@ -145,11 +147,26 @@ def load_junme(data_dir: Path) -> dict[str, list[list[int]]]:
 
 
 
+def load_skills(data_dir: Path) -> dict[str, dict[str, list]]:
+    """四维决策画像：``uuid → {kind: [决策数, 一致数, Q损和]}``。"""
+    out: dict[str, dict[str, list]] = {}
+    for row in read_csv(data_dir / "mortal_skills.csv"):
+        kind = (row.get("kind") or "").strip()
+        d = to_int(row.get("decisions"))
+        m = to_int(row.get("matches"))
+        ql = to_float(row.get("q_loss_sum"))
+        if not kind or not d:
+            continue
+        out.setdefault(row["uuid"], {})[kind] = [d, m or 0, round(ql or 0.0, 4)]
+    return out
+
+
 def load_games(data_dir: Path) -> list[dict]:
     results = load_results(data_dir)
     stats = load_stats(data_dir)
     decisions = load_decisions(data_dir)
     junme = load_junme(data_dir)
+    skills = load_skills(data_dir)
     games: list[dict] = []
 
     for row in read_csv(data_dir / "paipu_list.csv"):
@@ -186,13 +203,16 @@ def load_games(data_dir: Path) -> list[dict]:
                 "reach": to_int(eff.get("reach")),
                 "furo": to_int(eff.get("furo")),
                 "furoHands": to_int(eff.get("furo_hands")),
-                # 复盘用：模型越确定、本人偏离得越多，越值得回看。
+                # 复盘用：优先按真实 EV/Q 值损失排序（缺 qLoss 时退回 confidence），每局留 Top 3。
                 # 只在进载荷时截断——CSV 里是全量，巡目统计要用它做分母。
                 "decisions": sorted(
-                    decisions.get(uuid, []), key=lambda d: -(d["confidence"] or 0)
+                    decisions.get(uuid, []),
+                    key=lambda d: (-(d["qLoss"] if d.get("qLoss") is not None else -1.0), -(d["confidence"] or 0)),
                 )[:DECISIONS_PER_GAME],
                 # 巡目维度：[[巡目, 决策数, 偏离数], ...]，随筛选条件在前端重新聚合
                 "junme": junme.get(uuid, []),
+                # 四维决策画像：{heqie/furo/riichi/defense: [决策数, 一致数, Q损和]}
+                "skills": skills.get(uuid) or None,
                 "winPts": to_int(eff.get("agari_points")),
                 "dealPts": to_int(eff.get("houjuu_points")),
                 # A 档细分指标：从 reports.DETAIL_FIELDS 蛇形列名转成前端 camelCase，

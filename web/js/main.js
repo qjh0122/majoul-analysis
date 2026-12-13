@@ -6,7 +6,7 @@
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeSegments, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
 import { renderEffTrend, renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderThreeRankChart, renderTrend } from "./charts.js";
-import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderStableLevel, renderTable, renderThree, renderThreeRank, threeRoomOf } from "./views.js";
+import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderTable, renderThree, renderThreeRank, threeRoomOf } from "./views.js";
 
 // 三麻的逐局反推与牌谱屋聚合会差几百分（个别局的顺位/点数读取有偏差，逐局累积），
 // 后端生成数据集时按房间把残差摊到末段各局，使末点精确等于聚合值。前端按筛选
@@ -118,6 +118,7 @@ export function renderAll() {
     renderRatingHist(rows);
     renderJunmeChart(rows);
     renderDivergence(rows);
+    renderSkillProfile(rows);
     renderSeatStats(rows);
   }
 }
@@ -432,6 +433,8 @@ export function initFilters() {
   on("gamesTable", "click", (e) => {
     const btn = e.target.closest("[data-review]");
     if (!btn) return;
+    state.reviewMode = "game";
+    state.reviewKind = "all";
     state.decisionUuid = btn.dataset.review;
     switchView("review");
     renderAll();
@@ -455,6 +458,29 @@ export function initFilters() {
 
   on("decisionGame", "change", (e) => {
     state.decisionUuid = e.target.value;
+    renderDecisions(applyFilters());
+  });
+
+  on("reviewTabs", "click", (e) => {
+    const btn = e.target.closest("[data-rmode]");
+    if (!btn) return;
+    state.reviewMode = btn.dataset.rmode;
+    state.reviewExpanded = false;
+    renderDecisions(applyFilters());
+  });
+
+  on("reviewKindFilter", "click", (e) => {
+    const btn = e.target.closest("[data-rkind]");
+    if (!btn) return;
+    state.reviewKind = btn.dataset.rkind;
+    state.reviewExpanded = false;
+    renderDecisions(applyFilters());
+  });
+
+  on("decisionList", "click", (e) => {
+    const btn = e.target.closest("[data-review-expand]");
+    if (!btn) return;
+    state.reviewExpanded = !state.reviewExpanded;
     renderDecisions(applyFilters());
   });
 

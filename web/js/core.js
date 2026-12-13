@@ -28,6 +28,9 @@ export const state = {
   window: 20,
   search: "",
   decisionUuid: "",
+  reviewMode: "global", // global（全局恶手榜） / game（按对局）
+  reviewKind: "all",    // all / heqie / furo / riichi / defense
+  reviewExpanded: false, // 全局恶手榜默认展示前 10 条，点按钮展开至 Top 30
 };
 
 export const charts = {};

@@ -34,9 +34,11 @@ FIELDS_STATS = [
     "ura_win", "ura_hit", "max_honba",
 ]
 FIELDS_DECISIONS = [
-    "uuid", "kyoku", "honba", "junme", "tehai", "actual", "expected", "confidence", "shanten",
+    "uuid", "kyoku", "honba", "junme", "tehai", "actual", "expected",
+    "confidence", "q_loss", "kind", "shanten",
 ]
 FIELDS_JUNME = ["uuid", "junme", "decisions", "deviations"]
+FIELDS_SKILLS = ["uuid", "kind", "decisions", "matches", "q_loss_sum"]
 TILES = ["1m", "2m", "3m", "4m", "5m", "6m", "7m", "8m", "9m", "1p", "3p", "4p", "6p", "7p", "2s", "4s", "5s", "7s", "8s", "E", "S", "W", "P", "F"]
 
 ROOMS = [("Jade", 0.82), ("Gold", 0.15), ("Throne", 0.03)]
@@ -165,6 +167,8 @@ def _fake_decisions(rng: random.Random, uuid: str) -> list[dict]:
                 "actual": f"打 {rng.choice(hand)}",
                 "expected": f"打 {rng.choice(hand)}",
                 "confidence": round(rng.uniform(0.72, 0.999), 4),
+                "q_loss": round(rng.uniform(0.04, 0.42), 4),
+                "kind": rng.choices(["heqie", "furo", "riichi", "defense"], weights=[0.55, 0.18, 0.12, 0.15])[0],
                 "shanten": rng.randint(0, 4),
             }
         )
@@ -260,8 +264,21 @@ def generate(count: int = 240, seed: int = 20251128) -> tuple[list[dict], list[d
     return paipu, results, stats, decisions, junme
 
 
+def _fake_skills(rng: random.Random, uuid: str) -> list[dict]:
+    specs = [("heqie", 45, 75, 0.78), ("furo", 8, 22, 0.72), ("riichi", 3, 9, 0.80), ("defense", 6, 18, 0.70)]
+    out = []
+    for kind, lo, hi, acc in specs:
+        d = rng.randint(lo, hi)
+        m = min(d, max(0, round(d * (acc + rng.gauss(0, 0.08)))))
+        ql = round((d - m) * rng.uniform(0.05, 0.16), 4)
+        out.append({"uuid": uuid, "kind": kind, "decisions": d, "matches": m, "q_loss_sum": ql})
+    return out
+
+
 def write(data_dir: Path, count: int = 240, seed: int = 20251128) -> Path:
     paipu, results, stats, decisions, junme = generate(count, seed)
+    rng = random.Random(seed + 1)
+    skills = [row for g in paipu for row in _fake_skills(rng, g["uuid"])]
     data_dir.mkdir(parents=True, exist_ok=True)
 
     with (data_dir / "paipu_list.csv").open("w", encoding="utf-8", newline="") as handle:
@@ -288,6 +305,11 @@ def write(data_dir: Path, count: int = 240, seed: int = 20251128) -> Path:
         writer = csv.DictWriter(handle, fieldnames=FIELDS_JUNME)
         writer.writeheader()
         writer.writerows(junme)
+
+    with (data_dir / "mortal_skills.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FIELDS_SKILLS)
+        writer.writeheader()
+        writer.writerows(skills)
 
     span = f"{paipu[-1]['start_time'][:10]} → {paipu[0]['start_time'][:10]}"
     print(f"已生成 {len(paipu)} 局合成数据 → {data_dir}（{span}）", flush=True)

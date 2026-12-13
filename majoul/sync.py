@@ -18,10 +18,47 @@ from __future__ import annotations
 import argparse
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
-from . import audit, batch, crawl, dataset, datasets, decisions, fetchcache, report, reports
+import requests
+
+from . import audit, batch, crawl, dataset, datasets, decisions, fetchcache, report, reports, three
 from .config import WEB_DIR, Settings
+
+_MODES_4P = {"16": "Throne", "15": "Throne East", "12": "Jade", "11": "Jade East", "9": "Gold", "8": "Gold East"}
+_MODES_3P = {"26": "Throne", "25": "Throne East", "24": "Jade", "23": "Jade East", "22": "Gold", "21": "Gold East"}
+
+
+def discover_modes(player_id: int, data_dir: Path, variant: str = "4p", timeout: int = 15) -> list[str]:
+    """免费查牌谱屋聚合接口，只返回远端局数大于本地清单的增量模式码。"""
+    is_3p = variant == "3p"
+    api = "https://5-data.amae-koromo.com/api/v2/pl3" if is_3p else "https://5-data.amae-koromo.com/api/v2/pl4"
+    table = _MODES_3P if is_3p else _MODES_4P
+    csv_path = data_dir / ("paipu_list_3p.csv" if is_3p else "paipu_list.csv")
+    local_counts: dict[str, int] = {}
+    for row in batch.read_rows(csv_path):
+        room = (row.get("room") or "").strip()
+        local_counts[room] = local_counts.get(room, 0) + 1
+
+    start, end = 1262304000000, int(time.time() * 1000)
+    ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    need: list[str] = []
+    for mode, room in table.items():
+        try:
+            resp = requests.get(f"{api}/player_stats/{player_id}/{start}/{end}?mode={mode}", headers=ua, timeout=timeout)
+            if resp.status_code != 200:
+                print(f"  模式 {mode}（{room}）探测返回 HTTP {resp.status_code}，按有增量处理", flush=True)
+                need.append(mode)
+                continue
+            remote = int(resp.json().get("count") or 0)
+        except (requests.RequestException, ValueError):
+            print(f"  模式 {mode}（{room}）探测失败，按有增量处理", flush=True)
+            need.append(mode)
+            continue
+        if remote > local_counts.get(room, 0):
+            need.append(mode)
+    return need
 
 # 缺分对局在末尾最多列出多少条，避免刷屏
 SHOW_MISSING = 10
@@ -58,13 +95,21 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
     out_stats = data_dir / "mortal_stats.csv"
     out_dec = data_dir / "mortal_decisions.csv"
     out_junme = data_dir / "mortal_junme.csv"
+    out_skills = data_dir / "mortal_skills.csv"
 
     existing_stats = reports.read_csv(out_stats)
     done_stats = reports.done_uuids(out_stats)
     if existing_stats and not done_stats:
         out_stats.unlink()
         print("  统计表 schema 已更新，全量重取", flush=True)
-    done_dec = {row["uuid"] for row in decisions.read_csv(out_dec)}
+    existing_dec = decisions.read_csv(out_dec)
+    done_dec = decisions.done_uuids(out_dec)
+    if (existing_dec and not done_dec) or (done_dec and not out_skills.exists()):
+        out_dec.unlink(missing_ok=True)
+        out_junme.unlink(missing_ok=True)
+        out_skills.unlink(missing_ok=True)
+        done_dec = set()
+        print("  逐手表 schema 已更新，全量重取", flush=True)
 
     todo = [
         r for r in results
@@ -92,6 +137,7 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
     buf_stats: list[dict] = []
     buf_dec: list[dict] = []
     buf_junme: list[dict] = []
+    buf_skills: list[dict] = []
     ok_stats = ok_dec = 0
 
     def flush() -> None:
@@ -104,6 +150,9 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
         if buf_junme:
             decisions.append_rows(out_junme, decisions.JUNME_FIELDS, buf_junme)
             buf_junme.clear()
+        if buf_skills:
+            decisions.append_rows(out_skills, decisions.SKILL_FIELDS, buf_skills)
+            buf_skills.clear()
 
     try:
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -121,6 +170,10 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
                         {"uuid": uid, "junme": j, "decisions": d, "deviations": v}
                         for j, d, v in dc["junme"]
                     )
+                    buf_skills.extend(
+                        {"uuid": uid, "kind": k, "decisions": d, "matches": m, "q_loss_sum": ql}
+                        for k, d, m, ql in dc.get("skills") or []
+                    )
                     ok_dec += 1
                 if n % 50 == 0:
                     flush()
@@ -135,6 +188,8 @@ def run(
     *,
     do_crawl: bool = True,
     do_report: bool = True,
+    auto_modes: bool = False,
+    with_3p: bool = False,
     workers: int = batch.DEFAULT_WORKERS,
     rounds: int = 3,
     limit: int = 0,
@@ -144,12 +199,20 @@ def run(
 ) -> int:
     data_dir = settings.data_dir
     started_all = time.time()
-    total_steps = 5
+    total_steps = 6 if with_3p else 5
 
     # ── 1 抓取 ──
     started = _step(1, total_steps, "抓取牌谱清单")
     if do_crawl:
-        crawl.run(settings)
+        if auto_modes and settings.player_id:
+            inc = discover_modes(settings.player_id, data_dir, "4p")
+            if inc:
+                print(f"  自动探测增量模式（四麻）：{','.join(inc)}", flush=True)
+                crawl.run(replace(settings, modes=tuple(inc)))
+            else:
+                print("  四麻无新增对局，跳过抓取", flush=True)
+        else:
+            crawl.run(settings)
         print(f"  用时 {_elapsed(started)}", flush=True)
     else:
         print("  跳过（--no-crawl）", flush=True)
@@ -177,6 +240,16 @@ def run(
 
     # ── 5 打包单文件报表 ──
     started = _step(5, total_steps, "打包 report.html")
+    if with_3p and settings.player_id:
+        started_3p = _step(6, total_steps, "同步三麻数据")
+        inc3 = discover_modes(settings.player_id, data_dir, "3p")
+        if do_crawl and inc3:
+            print(f"  自动探测增量模式（三麻）：{','.join(inc3)}", flush=True)
+            crawl.run(replace(settings, modes=tuple(inc3)))
+        elif do_crawl:
+            print("  三麻无新增逐局，直接刷新聚合", flush=True)
+        three.build(settings.player_id, data_dir=data_dir)
+        print(f"  用时 {_elapsed(started_3p)}", flush=True)
     # 多份数据集时更新切换索引；只有一份时这一步会自动删掉旧索引
     index = datasets.write(WEB_DIR)
     if index:
@@ -220,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--player-id", type=int, default=None, help="牌谱屋玩家 ID；换人跑时用它，不必改 .env")
     ap.add_argument("--player-name", default=None, help="报表显示名，省略时沿用数据集里的名字或 ID")
     ap.add_argument("--modes", default=None, help="要抓的房间码，逗号分隔（9 金南 / 12 玉南 / 16 王座南）")
+    ap.add_argument("--auto-modes", action="store_true", help="自动探测牌谱屋增量房间码，只抓有新增对局的模式")
+    ap.add_argument("--with-3p", action="store_true", help="同步探测并更新同一账号的三麻数据与索引")
     ap.add_argument("--no-crawl", action="store_true", help="跳过抓取，只补评分与产物")
     ap.add_argument("--no-report", action="store_true", help="不打包 report.html")
     ap.add_argument("--workers", type=int, default=batch.DEFAULT_WORKERS, help=f"并发进程数（上限 {batch.MAX_WORKERS}）")
@@ -245,6 +320,8 @@ def main(argv: list[str] | None = None) -> int:
         settings,
         do_crawl=not args.no_crawl,
         do_report=not args.no_report,
+        auto_modes=args.auto_modes,
+        with_3p=args.with_3p,
         workers=args.workers,
         rounds=args.rounds,
         limit=args.limit,

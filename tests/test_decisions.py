@@ -32,13 +32,21 @@ def _junme(doc):
 
 # ── 偏离 ────────────────────────────────────────────────────
 
-def test_derive_keeps_only_deviations_of_seat():
+def test_derive_keeps_only_deviations_including_opponent_discard_calls():
+    """review.entries 全部属于本人决策：last_actor != seat 是他家打牌触发的鸣牌判断，必须保留。"""
     doc = _doc(
         _entry(is_equal=False, actor=1),
         _entry(is_equal=True, actor=1),
-        _entry(is_equal=False, actor=0),  # 别人的偏离不算我的
+        _entry(
+            is_equal=False,
+            actor=0,  # 他家打牌触发的碰牌决策，同样是本人决策
+            actual={"type": "none"},
+            expected={"type": "pon", "pai": "5p"},
+        ),
     )
-    assert len(_deviations(doc)) == 1
+    devs = _deviations(doc)
+    assert len(devs) == 2
+    assert devs[1]["kind"] == "furo"
 
 
 def test_derive_shifts_junme_to_one_based():
@@ -98,9 +106,10 @@ def test_junme_groups_by_turn_and_sorts():
     assert decisions.derive(doc)["junme"] == [[1, 2, 1], [3, 1, 1]]
 
 
-def test_junme_ignores_other_players():
+def test_junme_counts_call_decisions_from_other_last_actor():
+    """他家打牌触发的鸣牌判断（last_actor != seat）同样计入本人巡目分母。"""
     doc = _doc(_entry(actor=0, junme=0), _entry(actor=1, junme=0, is_equal=True))
-    assert _junme(doc) == {1: (1, 0)}
+    assert _junme(doc) == {1: (2, 1)}
 
 
 def test_junme_drops_entry_without_details_from_denominator():
@@ -141,3 +150,109 @@ def test_placeholder_row_uses_negative_junme():
     """
     row = {field: "" for field in decisions.FIELDS} | {"uuid": "u1", "junme": -1}
     assert row["junme"] == -1
+
+
+# ── Q 值损失与四维分类 ───────────────────────────────────────
+
+def test_derive_computes_q_loss():
+    entry = {
+        "is_equal": False,
+        "last_actor": 1,
+        "junme": 4,
+        "shanten": 1,
+        "details": [
+            {"prob": 0.85, "q_value": 0.42, "action": {"type": "dahai", "pai": "2p"}},
+            {"prob": 0.10, "q_value": -0.18, "action": {"type": "dahai", "pai": "4p"}},
+        ],
+        "actual": {"type": "dahai", "pai": "4p"},
+        "expected": {"type": "dahai", "pai": "2p"},
+        "state": {"tehai": ["1m", "2m", "4p", "2p"]},
+    }
+    got = decisions.derive(_doc(entry))
+    assert got["deviations"][0]["q_loss"] == 0.6
+    assert got["deviations"][0]["kind"] == "heqie"
+
+
+def test_derive_classifies_four_skill_kinds_and_aggregates():
+    # mjai_log 中他家（actor=2）在东1局第 2 巡（0-based junme=1）立直成立
+    doc = {
+        "player_id": 1,
+        "mjai_log": [
+            {"type": "start_kyoku", "kyoku": 1, "honba": 0},
+            {"type": "tsumo", "actor": 1, "pai": "1m"},
+            {"type": "dahai", "actor": 1, "pai": "9m"},
+            {"type": "tsumo", "actor": 2, "pai": "2m"},
+            {"type": "reach", "actor": 2},
+            {"type": "dahai", "actor": 2, "pai": "8p"},
+            {"type": "reach_accepted", "actor": 2},
+            {"type": "end_kyoku"},
+        ],
+        "review": {
+            "kyokus": [{
+                "kyoku": 0,
+                "honba": 0,
+                "entries": [
+                    # 1. heqie（第 0 巡，他家未立直，普通打牌，一致）
+                    {
+                        "is_equal": True, "last_actor": 1, "junme": 0, "shanten": 2,
+                        "details": [{"prob": 0.9, "q_value": 0.1, "action": {"type": "dahai", "pai": "9m"}}],
+                        "actual": {"type": "dahai", "pai": "9m"},
+                        "expected": {"type": "dahai", "pai": "9m"},
+                        "state": {"tehai": ["1m", "9m"]},
+                    },
+                    # 2. furo（他家打牌触发的副露判断：last_actor=0 != seat=1，碰 vs 过，偏离）
+                    {
+                        "is_equal": False, "last_actor": 0, "junme": 0, "shanten": 1,
+                        "details": [
+                            {"prob": 0.8, "q_value": 0.3, "action": {"type": "pon", "pai": "5p"}},
+                            {"prob": 0.2, "q_value": 0.05, "action": {"type": "none"}},
+                        ],
+                        "actual": {"type": "none"},
+                        "expected": {"type": "pon", "pai": "5p"},
+                        "state": {"tehai": ["5p", "5p"]},
+                    },
+                    # 3. riichi（立直判断：立直 vs 默听，偏离）
+                    {
+                        "is_equal": False, "last_actor": 1, "junme": 0, "shanten": 0,
+                        "details": [
+                            {"prob": 0.9, "q_value": 0.5, "action": {"type": "reach"}},
+                            {"prob": 0.1, "q_value": 0.1, "action": {"type": "dahai", "pai": "3s"}},
+                        ],
+                        "actual": {"type": "dahai", "pai": "3s"},
+                        "expected": {"type": "reach"},
+                        "state": {"tehai": ["3s"]},
+                    },
+                    # 4. defense（第 2 巡，他家已在第 1 巡立直成立，打牌防守，偏离）
+                    {
+                        "is_equal": False, "last_actor": 1, "junme": 2, "shanten": 2,
+                        "details": [
+                            {"prob": 0.95, "q_value": -0.1, "action": {"type": "dahai", "pai": "E"}},
+                            {"prob": 0.05, "q_value": -0.8, "action": {"type": "dahai", "pai": "5m"}},
+                        ],
+                        "actual": {"type": "dahai", "pai": "5m"},
+                        "expected": {"type": "dahai", "pai": "E"},
+                        "state": {"tehai": ["E", "5m"]},
+                    },
+                ],
+            }]
+        },
+    }
+    got = decisions.derive(doc)
+    kinds = [d["kind"] for d in got["deviations"]]
+    assert kinds == ["furo", "riichi", "defense"]
+    skills = {row[0]: tuple(row[1:]) for row in got["skills"]}
+    assert skills["heqie"] == (1, 1, 0.0)
+    assert skills["furo"] == (1, 0, 0.25)
+    assert skills["riichi"] == (1, 0, 0.4)
+    assert skills["defense"] == (1, 0, 0.7)
+
+
+def test_done_uuids_invalidates_old_schema(tmp_path):
+    dec_path = tmp_path / "mortal_decisions.csv"
+    # 旧表头（缺少 q_loss / kind）应返回空集合触发全量刷新
+    dec_path.write_text("uuid,kyoku,honba,junme,shanten,confidence,actual,expected,tehai\nu1,0,0,1,1,0.9,打 1m,打 2m,1m 2m\n", encoding="utf-8")
+    assert decisions.done_uuids(dec_path) == set()
+
+    # 新表头包含 q_loss / kind 时正常返回已完成 uuid
+    dec_path.write_text(",".join(decisions.FIELDS) + "\nu1,0,0,1,1m 2m,打 1m,打 2m,0.9,0.2,heqie,1\n", encoding="utf-8")
+    assert decisions.done_uuids(dec_path) == {"u1"}

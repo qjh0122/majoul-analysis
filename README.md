@@ -14,8 +14,8 @@
 - **趋势**：Rating 与一致率走势，附和了率/放铳率滚动趋势、月度对局量、一致率分布与分房间对比
 - **段位**：逐段 pt 走势、掉段标记、当前小段升段进度、安定段位
 - **对局**：全部对局表（含段位 / pt），可排序、搜索，直达牌谱 / 评分报告 / 逐手复盘
-- **复盘**：每局 Mortal 最有把握的 3 次偏离决策（手牌、实际打法、建议打法）
-- **诊断**：过程 × 结果四象限、Rating 分布、偏离率随巡目、过程与结果背离、坐席顺位对照、自查报告
+- **复盘**：全局恶手榜（按 Q 值损失排序的跨局 Top 30）与按对局查看，支持按何切 / 副露 / 立直 / 防守筛选，手牌以纯 CSS 麻将牌面渲染并高亮实际打牌与推荐打牌
+- **诊断**：四维决策画像（何切 / 副露 / 立直 / 防守一致率与平均 Q 损，自动标出短板）、过程 × 结果四象限、Rating 分布、偏离率随巡目、过程与结果背离、坐席顺位对照、自查报告
 
 | 段位 | 手机 |
 |---|---|
@@ -47,7 +47,7 @@ cp .env.example .env      # 填 SAPK_PLAYER_ID 与 YESCAPTCHA_KEY
 python -m majoul sync     # 抓取 → 评分 → 回填 → 出报表 → 对账
 ```
 
-`sync` 串起 `crawl → batch → 单遍回填（reports + decisions）→ dataset → report → audit`；中断后重跑同一条命令就能续上。只想补评分、不重新抓取，加 `--no-crawl`。换人跑不用改 `.env`：`python -m majoul sync --player-id <ID> --modes 9`。各步细节与排错见 [docs/runbook.md](docs/runbook.md)。
+`sync` 串起 `crawl → batch → 单遍回填（reports + decisions）→ dataset → report → audit`；中断后重跑同一条命令就能续上。加 `--auto-modes` 自动探测有新增对局的房间（跳过空房间），加 `--with-3p` 顺带增量同步三麻并重建索引；只想补评分加 `--no-crawl`。换人跑不用改 `.env`：`python -m majoul sync --player-id <ID> --auto-modes --with-3p`。各步细节与排错见 [docs/runbook.md](docs/runbook.md)。
 
 三麻另跑两条，先抓逐局清单再生成数据集：
 

@@ -187,7 +187,7 @@ def main() -> int:
                        cards: document.querySelectorAll('#view-diag .card').length}"""
         )
         print("诊断页:", diag)
-        if diag["summary"] or diag["cards"] != 6:
+        if diag["summary"] or diag["cards"] != 7:
             print("FAIL 诊断页卡片数量异常或仍挂着旧统计摘要卡")
             return 1
 
