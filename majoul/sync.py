@@ -30,8 +30,10 @@ _MODES_4P = {"16": "Throne", "15": "Throne East", "12": "Jade", "11": "Jade East
 _MODES_3P = {"26": "Throne", "25": "Throne East", "24": "Jade", "23": "Jade East", "22": "Gold", "21": "Gold East"}
 
 
-def discover_modes(player_id: int, data_dir: Path, variant: str = "4p", timeout: int = 15) -> list[str]:
-    """免费查牌谱屋聚合接口，只返回远端局数大于本地清单的增量模式码。"""
+def discover_mode_deltas(
+    player_id: int, data_dir: Path, variant: str = "4p", timeout: int = 15
+) -> list[dict]:
+    """免费查牌谱屋聚合接口，返回远端局数大于本地清单（或探测失败兜底）的房间增量明细。"""
     is_3p = variant == "3p"
     api = "https://5-data.amae-koromo.com/api/v2/pl3" if is_3p else "https://5-data.amae-koromo.com/api/v2/pl4"
     table = _MODES_3P if is_3p else _MODES_4P
@@ -43,8 +45,10 @@ def discover_modes(player_id: int, data_dir: Path, variant: str = "4p", timeout:
 
     start, end = 1262304000000, int(time.time() * 1000)
     ua = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    need: list[str] = []
+    deltas: list[dict] = []
     for mode, room in table.items():
+        local_cnt = local_counts.get(room, 0)
+        room_label = dataset.ROOM_LABEL.get(room, room)
         try:
             resp = requests.get(f"{api}/player_stats/{player_id}/{start}/{end}?mode={mode}", headers=ua, timeout=timeout)
             if resp.status_code == 404:
@@ -52,16 +56,53 @@ def discover_modes(player_id: int, data_dir: Path, variant: str = "4p", timeout:
                 continue
             if resp.status_code != 200:
                 print(f"  模式 {mode}（{room}）探测返回 HTTP {resp.status_code}，按有增量处理", flush=True)
-                need.append(mode)
+                deltas.append(
+                    {
+                        "mode": mode,
+                        "room": room,
+                        "room_label": room_label,
+                        "local": local_cnt,
+                        "remote": None,
+                        "delta": None,
+                        "fallback": True,
+                        "reason": f"HTTP {resp.status_code}",
+                    }
+                )
                 continue
             remote = int(resp.json().get("count") or 0)
         except (requests.RequestException, ValueError):
             print(f"  模式 {mode}（{room}）探测失败，按有增量处理", flush=True)
-            need.append(mode)
+            deltas.append(
+                {
+                    "mode": mode,
+                    "room": room,
+                    "room_label": room_label,
+                    "local": local_cnt,
+                    "remote": None,
+                    "delta": None,
+                    "fallback": True,
+                    "reason": "request_failed",
+                }
+            )
             continue
-        if remote > local_counts.get(room, 0):
-            need.append(mode)
-    return need
+        if remote > local_cnt:
+            deltas.append(
+                {
+                    "mode": mode,
+                    "room": room,
+                    "room_label": room_label,
+                    "local": local_cnt,
+                    "remote": remote,
+                    "delta": remote - local_cnt,
+                    "fallback": False,
+                }
+            )
+    return deltas
+
+
+def discover_modes(player_id: int, data_dir: Path, variant: str = "4p", timeout: int = 15) -> list[str]:
+    """免费查牌谱屋聚合接口，只返回远端局数大于本地清单的增量模式码。"""
+    return [item["mode"] for item in discover_mode_deltas(player_id, data_dir, variant=variant, timeout=timeout)]
 
 # 缺分对局在末尾最多列出多少条，避免刷屏
 SHOW_MISSING = 10

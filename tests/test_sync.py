@@ -86,3 +86,29 @@ def test_discover_modes_treats_404_as_zero_games(tmp_path):
         got = sync.discover_modes(999, tmp_path, variant="4p")
 
     assert got == ["12"]
+
+
+def test_discover_mode_deltas_returns_room_counts_and_fallback(tmp_path):
+    (tmp_path / "paipu_list.csv").write_text("uuid,room\nu1,Jade\n", encoding="utf-8")
+
+    def fake_get(url, headers=None, timeout=15):
+        mode = url.split("mode=")[-1]
+        if mode == "12":
+            return _FakeResp(200, {"count": 4})
+        if mode == "9":
+            return _FakeResp(503, {})
+        return _FakeResp(404, {})
+
+    with patch.object(sync.requests, "get", side_effect=fake_get):
+        deltas = sync.discover_mode_deltas(999, tmp_path, variant="4p")
+
+    assert len(deltas) == 2
+    assert deltas[0]["mode"] == "12"
+    assert deltas[0]["room"] == "Jade"
+    assert deltas[0]["local"] == 1
+    assert deltas[0]["remote"] == 4
+    assert deltas[0]["delta"] == 3
+    assert deltas[0]["fallback"] is False
+    assert deltas[1]["mode"] == "9"
+    assert deltas[1]["fallback"] is True
+    assert deltas[1]["delta"] is None

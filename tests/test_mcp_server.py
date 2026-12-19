@@ -281,3 +281,57 @@ def test_create_server_registers_nine_tools() -> None:
     pytest.importorskip("mcp")
     server = mcp_server.create_server()
     assert server is not None
+
+
+def test_v2_formatted_outputs_and_new_fields(tmp_path: Path) -> None:
+    ctx = _build_fixture(tmp_path)
+
+    # 1. get_status：含 formatted_summary、meta、yescaptcha_configured、report_html
+    st = mcp_server.impl_get_status(ctx)
+    assert st["meta"]["schema_version"] == mcp_server.MCP_SCHEMA_VERSION
+    assert st["yescaptcha_configured"] is True
+    assert "report_html" in st
+    assert "【主号状态】" in st["formatted_summary"]
+
+    # 2. get_overview：含 recent_form、style_tags、meta（小样本提示）、formatted_card
+    ov = mcp_server.impl_get_overview(ctx)
+    assert ov["recent_form"]["recent_ranks"] == [4, 1, 2]
+    assert ov["recent_form"]["recent_ranks_str"] == "[412]"
+    assert ov["meta"]["sample_warning"] is not None
+    assert "最近战绩: [412]" in ov["formatted_card"]
+    assert isinstance(ov["style_tags"], list)
+
+    # 3. query_games：支持 last_n_games、slice_summary 与 formatted_table
+    qg = mcp_server.impl_query_games(ctx, last_n_games=2)
+    assert qg["matched_games"] == 2
+    assert qg["slice_summary"]["matched_games"] == 2
+    assert "| 时间 |" in qg["formatted_table"]
+
+    # 4. get_game_review：skills 归一化为结构化对象、含 deviation_by_kind 与 formatted_card
+    rev = mcp_server.impl_get_game_review(ctx, uuid="latest")
+    assert isinstance(rev["game"]["skills"]["defense"], dict)
+    assert rev["game"]["skills"]["defense"]["label"] == "防守"
+    assert rev["game"]["kyoku"] == 10
+    assert rev["deviation_by_kind"]["defense"]["count"] == 2
+    assert "【单局复盘】" in rev["formatted_card"]
+
+    # 5. get_top_blunders：支持 min_q_loss、含 distribution 与 formatted_list
+    bl = mcp_server.impl_get_top_blunders(ctx, min_q_loss=0.4)
+    assert bl["total_matching_deviations"] == 2
+    assert all(b["qLoss"] >= 0.4 for b in bl["blunders"])
+    assert bl["distribution"]["total_q_loss"] > 0
+    assert "【全局恶手榜】" in bl["formatted_list"]
+
+    # 6. get_diagnosis：默认不附 selfcheck，含 q_loss_share_pct、findings、formatted_card
+    diag_default = mcp_server.impl_get_diagnosis(ctx, rooms=["玉之间"])
+    assert diag_default["selfcheck"] is None
+    assert diag_default["skills"]["defense"]["q_loss_share_pct"] is not None
+    assert len(diag_default["findings"]) >= 1
+    assert "【四维诊断】" in diag_default["formatted_card"]
+
+    diag_full = mcp_server.impl_get_diagnosis(ctx, rooms=["玉之间"], include_selfcheck=True)
+    assert diag_full["selfcheck"] is not None
+
+    # 7. diagnose_sync_log 提取 effective_workers
+    d_w = mcp_server.diagnose_sync_log("==== [2/6] 跑 Mortal 评分 ====\n动态并发 3 进程\n", None, 5)
+    assert d_w["effective_workers"] == 3
