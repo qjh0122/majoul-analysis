@@ -430,3 +430,233 @@ def test_formatting_polish_kyoku_decimals_ts_and_truncation(tmp_path: Path) -> N
     bl = mcp_server.impl_get_top_blunders(ctx, limit=5)
     assert "东1局1本场 2巡" in bl["formatted_list"]
     assert "南1局 6巡" in bl["formatted_list"]
+
+
+def test_3p_nested_rooms_room_label_and_filters(tmp_path: Path) -> None:
+    ctx = _build_fixture(tmp_path)
+    ds3 = {
+        "schemaVersion": "1.3",
+        "variant": "3p",
+        "player": {"name": "合成测试号", "sapkId": 900001},
+        "rooms": {
+            "Jade": {
+                "mode": 24,
+                "room": "Jade",
+                "roomLabel": "三玉南",
+                "count": 2,
+                "avgRank": 2.0,
+            },
+            "Gold": {
+                "mode": 22,
+                "room": "Gold",
+                "roomLabel": "三金南",
+                "count": 1,
+                "avgRank": 1.0,
+            },
+        },
+        "rankPoints": {
+            "latestDan": "Ms1",
+            "latestDanLabel": "豪1",
+            "mainRoom": "Jade",
+            "stable": None,
+        },
+        "importedAt": "2026-12-19T00:00:00",
+        "games": [
+            {
+                "uuid": "g3-003",
+                "startTime": "2026-12-18 13:22:00",
+                "room": "Jade",
+                "rank": 3,
+                "scoreDelta": -35100,
+                "dan": "Ms1",
+                "pt": -215,
+                "paipuUrl": "https://example.invalid/paipu/g3-003",
+            },
+            {
+                "uuid": "g3-002",
+                "startTime": "2026-12-17 20:00:00",
+                "room": "Gold East",
+                "rank": 1,
+                "scoreDelta": 15000,
+                "dan": "Ex3",
+                "pt": 120,
+                "paipuUrl": "https://example.invalid/paipu/g3-002",
+            },
+        ],
+    }
+    ctx.dataset_3p.write_text(json.dumps(ds3, ensure_ascii=False), encoding="utf-8")
+
+    # 1. query_games(variant='3p'): roomLabel 必须是纯字符串，formatted_table 不能序列化整个 dict
+    qg = mcp_server.impl_query_games(ctx, variant="3p")
+    assert qg["matched_games"] == 2
+    assert qg["games"][0]["roomLabel"] == "三玉南"
+    assert qg["games"][1]["roomLabel"] == "三金东"
+    assert all(isinstance(g["roomLabel"], str) for g in qg["games"])
+    assert "| 2026-12-18 13:22 | 三玉南 | 3位 | -35100 | -215 | 豪1 |" in qg["formatted_table"]
+    assert "| 2026-12-17 20:00 | 三金东 | 1位 | +15000 | +120 | 杰3 |" in qg["formatted_table"]
+    assert "{" not in qg["formatted_table"]
+
+    # 2. 三麻中文别名（三玉南）筛选 + get_overview _scope_label 拼接不抛 TypeError
+    qg_jade = mcp_server.impl_query_games(ctx, variant="3p", rooms=["三玉南"])
+    assert qg_jade["matched_games"] == 1
+    assert qg_jade["games"][0]["uuid"] == "g3-003"
+
+    ov_jade = mcp_server.impl_get_overview(ctx, variant="3p", rooms=["Jade"])
+    assert ov_jade["matched_games"] == 1
+    assert "三麻 · 三玉南" in ov_jade["formatted_card"]
+    assert "{" not in ov_jade["formatted_card"]
+
+
+def test_3p_overview_stable_and_efficiency(tmp_path: Path) -> None:
+    ctx = _build_fixture(tmp_path)
+    ds3 = {
+        "schemaVersion": "1.3",
+        "variant": "3p",
+        "player": {"name": "合成测试号", "sapkId": 900001},
+        "defaultRoom": "Gold",
+        "rooms": {
+            "Gold": {
+                "mode": 22,
+                "room": "Gold",
+                "roomLabel": "三金南",
+                "count": 120,
+                "avgRank": 1.88,
+                "stable": {
+                    "variant": "3p",
+                    "room": "Gold",
+                    "games": 120,
+                    "label": "圣1+0.40",
+                    "ladder": [{"label": "豪1", "room": "Jade", "expected": 22.55}],
+                },
+                "extended": {
+                    "和牌率": 0.31,
+                    "放铳率": 0.16,
+                    "自摸率": 0.40,
+                    "流局率": 0.10,
+                    "立直率": 0.30,
+                    "副露率": 0.26,
+                    "平均打点": 9300,
+                    "平均铳点": 9000,
+                    "净打点效率": 1400,
+                    "立直后和牌率": 0.52,
+                    "立直后放铳率": 0.15,
+                    "副露后和牌率": 0.44,
+                    "副露后放铳率": 0.16,
+                    "默听率": 0.13,
+                    "一发率": 0.23,
+                    "里宝率": 0.37,
+                    "被炸率": 0.15,
+                    "役满": 2,
+                    "最大累计番数": 12,
+                },
+            },
+            "Jade": {
+                "mode": 24,
+                "room": "Jade",
+                "roomLabel": "三玉南",
+                "count": 100,
+                "avgRank": 1.98,
+                "stable": {
+                    "variant": "3p",
+                    "room": "Jade",
+                    "games": 100,
+                    "label": "豪1+0.31",
+                    "ladder": [
+                        {"label": "豪1", "room": "Jade", "expected": 2.39},
+                        {"label": "豪2", "room": "Jade", "expected": -5.4},
+                    ],
+                },
+                "extended": {
+                    "和牌率": 0.29,
+                    "放铳率": 0.14,
+                    "自摸率": 0.47,
+                    "流局率": 0.09,
+                    "立直率": 0.24,
+                    "副露率": 0.25,
+                    "平均打点": 8800,
+                    "平均铳点": 9400,
+                    "净打点效率": 1190,
+                    "立直后和牌率": 0.58,
+                    "立直后放铳率": 0.15,
+                    "副露后和牌率": 0.42,
+                    "副露后放铳率": 0.15,
+                    "默听率": 0.17,
+                    "一发率": 0.18,
+                    "里宝率": 0.38,
+                    "被炸率": 0.11,
+                    "役满": 1,
+                    "累计役满": 1,
+                    "最大累计番数": 13,
+                },
+            },
+        },
+        "rankPoints": {
+            "constants": {"levelRoom": {"Ex": "Gold", "Ms": "Jade", "St": "Jade", "Cl": "Throne"}},
+            "latestDan": "Ms1",
+            "latestDanLabel": "豪1",
+            "mainRoom": "Gold",
+        },
+        "importedAt": "2026-12-19T00:00:00",
+        "games": [
+            {
+                "uuid": "g3-101",
+                "startTime": "2026-12-18 13:22:00",
+                "room": "Jade",
+                "rank": 3,
+                "scoreDelta": -35100,
+                "dan": "Ms1",
+                "danScore": 1643.0,
+                "danMax": 2800.0,
+                "pt": -215,
+                "paipuUrl": "https://example.invalid/paipu/g3-101",
+            },
+            {
+                "uuid": "g3-100",
+                "startTime": "2026-12-17 20:00:00",
+                "room": "Gold",
+                "rank": 1,
+                "scoreDelta": 22000,
+                "dan": "Ms1",
+                "danScore": 1858.0,
+                "danMax": 2800.0,
+                "pt": 180,
+                "paipuUrl": "https://example.invalid/paipu/g3-100",
+            },
+        ],
+    }
+    ctx.dataset_3p.write_text(json.dumps(ds3, ensure_ascii=False), encoding="utf-8")
+
+    # 1. 全量未筛房间：豪1应按 levelRoom 选三玉南安定段（而非局数更多的三金南），牌效率按局数加权
+    ov_all = mcp_server.impl_get_overview(ctx, variant="3p")
+    assert ov_all["rank_points"]["stable"]["room"] == "Jade"
+    assert ov_all["rank_points"]["stable"]["label"] == "豪1+0.31"
+    assert ov_all["rank_points"]["expected_pt_per_game"] == 2.39
+    assert ov_all["rank_points"]["est_games_to_promote"] == int(round((2800.0 - 1643.0) / 2.39))
+    assert ov_all["style_tags"] == []
+
+    eff_all = ov_all["efficiency"]
+    assert eff_all is not None
+    assert eff_all["scope"] == "room_aggregate"
+    assert eff_all["source_games"] == 220
+    assert set(eff_all["source_rooms"]) == {"Gold", "Jade"}
+    assert eff_all["yakuman"] == 3
+    assert eff_all["counted_yakuman"] == 1
+    assert eff_all["max_han"] == 13
+    # 加权和牌率: (0.31*120 + 0.29*100) / 220 = 30.09%
+    assert eff_all["agari_rate_pct"] == 30.09
+    assert "Mortal Rating" not in ov_all["formatted_card"]
+    assert "[全量聚合220战]" in ov_all["formatted_card"]
+    assert "净打点效率:" in ov_all["formatted_card"]
+    assert "自摸率:" in ov_all["formatted_card"]
+    assert "安定段: 豪1+0.31 (三玉南100战), 预计 484 战后升段" in ov_all["formatted_card"]
+    assert any("加权汇总" in n for n in ov_all["meta"]["notes"])
+
+    # 2. 显式筛单房间 + 切片（last_n_games=1）：stable 切到指定房间，meta.notes 提醒牌效率为全量聚合
+    ov_gold = mcp_server.impl_get_overview(ctx, variant="3p", rooms=["三金南"], last_n_games=1)
+    assert ov_gold["rank_points"]["stable"]["room"] == "Gold"
+    assert ov_gold["rank_points"]["stable"]["label"] == "圣1+0.40"
+    assert ov_gold["efficiency"]["source_rooms"] == ["Gold"]
+    assert ov_gold["efficiency"]["source_games"] == 120
+    assert ov_gold["efficiency"]["agari_rate_pct"] == 31.0
+    assert ov_gold["style_tags"] == []
+    assert any("不随时间/顺位/近N局切片变化" in n for n in ov_gold["meta"]["notes"])

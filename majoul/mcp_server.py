@@ -42,24 +42,30 @@ ROOM_ALIAS_MAP: dict[str, set[str]] = {
     "王座": {"Throne"},
     "王座间": {"Throne"},
     "王座南": {"Throne"},
+    "三王座南": {"Throne"},
     "throne east": {"Throne East"},
     "王座东": {"Throne East"},
+    "三王座东": {"Throne East"},
     "王座间（东）": {"Throne East"},
     "王座间(东)": {"Throne East"},
     "jade": {"Jade"},
     "玉": {"Jade"},
     "玉之间": {"Jade"},
     "玉南": {"Jade"},
+    "三玉南": {"Jade"},
     "jade east": {"Jade East"},
     "玉东": {"Jade East"},
+    "三玉东": {"Jade East"},
     "玉之间（东）": {"Jade East"},
     "玉之间(东)": {"Jade East"},
     "gold": {"Gold"},
     "金": {"Gold"},
     "金之间": {"Gold"},
     "金南": {"Gold"},
+    "三金南": {"Gold"},
     "gold east": {"Gold East"},
     "金东": {"Gold East"},
+    "三金东": {"Gold East"},
     "金之间（东）": {"Gold East"},
     "金之间(东)": {"Gold East"},
     "south": {"Throne", "Jade", "Gold"},
@@ -180,6 +186,22 @@ def _load_dataset(ctx: PrimaryContext, variant: str = "4p") -> dict[str, Any]:
     if not path.exists():
         raise FileNotFoundError(f"找不到 {v} 数据集文件：{path.name}，请先运行同步生成。")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _extract_room_labels(raw: dict[str, Any], variant: str = "4p") -> dict[str, str]:
+    """统一抽取房间英文键 -> 中文名映射（兼容四麻 str 映射与三麻嵌套 dict 聚合）。"""
+    v = (variant or "4p").strip().lower()
+    base: dict[str, str] = dict(three.ROOM_CN if v == "3p" else dataset.ROOM_LABEL)
+    raw_rooms = raw.get("rooms")
+    if isinstance(raw_rooms, dict):
+        for key, val in raw_rooms.items():
+            if isinstance(val, str) and val.strip():
+                base[key] = val.strip()
+            elif isinstance(val, dict):
+                lbl = val.get("roomLabel")
+                if isinstance(lbl, str) and lbl.strip():
+                    base[key] = lbl.strip()
+    return base
 
 
 def _normalize_rooms(rooms: list[str] | None) -> set[str] | None:
@@ -418,7 +440,12 @@ def _dan_label(dan: str | None) -> str | None:
     return f"{prefix}{m.group(2)}" if prefix else str(dan)
 
 
-def _extract_rank_progress(all_games: list[dict[str, Any]], rp: dict[str, Any]) -> dict[str, Any]:
+def _extract_rank_progress(
+    all_games: list[dict[str, Any]],
+    rp: dict[str, Any],
+    *,
+    stable: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """提取当前段位分、历史最高段位分以及预计升段所需局数。"""
     latest_dan = rp.get("latestDan")
     latest_dan_label = rp.get("latestDanLabel") or _dan_label(latest_dan)
@@ -454,7 +481,11 @@ def _extract_rank_progress(all_games: list[dict[str, Any]], rp: dict[str, Any]) 
             peak_max = round(float(g["danMax"]), 1) if g.get("danMax") is not None else None
 
     expected_pt: float | None = None
-    ladder = (rp.get("stableSearch") or {}).get("ladder") or []
+    ladder = (
+        (stable.get("ladder") if isinstance(stable, dict) else None)
+        or (rp.get("stableSearch") or {}).get("ladder")
+        or []
+    )
     if latest_dan_label and ladder:
         for entry in ladder:
             if entry.get("label") == latest_dan_label and entry.get("expected") is not None:
@@ -497,6 +528,179 @@ def _extract_rank_progress(all_games: list[dict[str, Any]], rp: dict[str, Any]) 
         "peak_text": peak_text,
         "expected_pt_per_game": expected_pt,
         "est_games_to_promote": est_games_to_promote,
+    }
+
+
+def _resolve_3p_stable(
+    raw: dict[str, Any],
+    rp: dict[str, Any],
+    all_games: list[dict[str, Any]],
+    applied_rooms: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """从三麻 ``raw['rooms']`` 选取最合适的房间安定段（优先显式单房，再按当前段位主场房间）。"""
+    raw_rooms = raw.get("rooms")
+    if not isinstance(raw_rooms, dict) or not raw_rooms:
+        return rp.get("stable")
+
+    def _get_stable(room_key: str | None) -> dict[str, Any] | None:
+        if not room_key:
+            return None
+        entry = raw_rooms.get(room_key)
+        if isinstance(entry, dict) and isinstance(entry.get("stable"), dict):
+            return entry["stable"]
+        return None
+
+    # 1. 用户显式指定单个房间时，直接返回该房间的安定段（即便样本不足）
+    if applied_rooms and len(applied_rooms) == 1:
+        st = _get_stable(applied_rooms[0])
+        if st is not None:
+            return st
+
+    # 2. 按当前段位对应主场房间 -> 最近对局房间 -> mainRoom/defaultRoom -> 局数最多房间
+    candidates: list[str] = []
+    latest_dan = rp.get("latestDan") or (all_games[0].get("dan") if all_games else None)
+    if latest_dan:
+        m = re.match(r"^([A-Za-z]+)", str(latest_dan).strip())
+        if m:
+            major = m.group(1)
+            level_room_map = (rp.get("constants") or {}).get("levelRoom") or rankpts.LEVEL_ROOM
+            if isinstance(level_room_map, dict) and level_room_map.get(major):
+                candidates.append(str(level_room_map[major]))
+
+    if all_games and all_games[0].get("room"):
+        candidates.append(str(all_games[0]["room"]))
+    for key in (rp.get("mainRoom"), raw.get("defaultRoom")):
+        if key:
+            candidates.append(str(key))
+
+    by_count = sorted(
+        (k for k, v in raw_rooms.items() if isinstance(v, dict)),
+        key=lambda k: int((raw_rooms[k] or {}).get("count") or 0),
+        reverse=True,
+    )
+    candidates.extend(by_count)
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for c in candidates:
+        if c not in seen:
+            seen.add(c)
+            ordered.append(c)
+
+    # 优先选样本充足且带 label 的安定段
+    for c in ordered:
+        st = _get_stable(c)
+        if st and st.get("label") and not st.get("insufficient"):
+            return st
+    for c in ordered:
+        st = _get_stable(c)
+        if st is not None:
+            return st
+    return rp.get("stable")
+
+
+def _extract_3p_efficiency(
+    raw: dict[str, Any],
+    applied_rooms: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """从三麻 ``raw['rooms'][r]['extended']`` 汇总牌效率指标（与四麻同构，附 room_aggregate 口径标记）。"""
+    raw_rooms = raw.get("rooms")
+    if not isinstance(raw_rooms, dict) or not raw_rooms:
+        return None
+
+    selected: list[tuple[str, dict[str, Any]]] = []
+    for k, v in raw_rooms.items():
+        if not isinstance(v, dict) or not isinstance(v.get("extended"), dict):
+            continue
+        if applied_rooms and k not in applied_rooms:
+            continue
+        selected.append((k, v))
+
+    if not selected:
+        return None
+
+    def _weighted(ext_key: str) -> float | None:
+        num = 0.0
+        den = 0.0
+        raw_vals: list[float] = []
+        for _, entry in selected:
+            val = (entry.get("extended") or {}).get(ext_key)
+            if val is None:
+                continue
+            try:
+                fval = float(val)
+            except (TypeError, ValueError):
+                continue
+            raw_vals.append(fval)
+            w = float(entry.get("count") or 0)
+            if w > 0:
+                num += fval * w
+                den += w
+        if den > 0:
+            return num / den
+        return (sum(raw_vals) / len(raw_vals)) if raw_vals else None
+
+    def _sum_int(ext_key: str) -> int | None:
+        vals = []
+        for _, entry in selected:
+            val = (entry.get("extended") or {}).get(ext_key)
+            if val is not None:
+                try:
+                    vals.append(int(val))
+                except (TypeError, ValueError):
+                    pass
+        return sum(vals) if vals else None
+
+    def _max_int(ext_key: str) -> int | None:
+        vals = []
+        for _, entry in selected:
+            val = (entry.get("extended") or {}).get(ext_key)
+            if val is not None:
+                try:
+                    vals.append(int(val))
+                except (TypeError, ValueError):
+                    pass
+        return max(vals) if vals else None
+
+    def _pct100(val: float | None) -> float | None:
+        return round(val * 100.0, 2) if val is not None else None
+
+    agari_pct = _pct100(_weighted("和牌率"))
+    houjuu_pct = _pct100(_weighted("放铳率"))
+    diff_pct = (
+        round(agari_pct - houjuu_pct, 2)
+        if agari_pct is not None and houjuu_pct is not None
+        else None
+    )
+
+    source_rooms = [k for k, _ in selected]
+    source_games = sum(int(entry.get("count") or 0) for _, entry in selected)
+
+    return {
+        "scope": "room_aggregate",
+        "source_rooms": source_rooms,
+        "source_games": source_games,
+        "agari_rate_pct": agari_pct,
+        "houjuu_rate_pct": houjuu_pct,
+        "agari_houjuu_diff_pct": diff_pct,
+        "tsumo_rate_of_agari_pct": _pct100(_weighted("自摸率")),
+        "ryukyoku_rate_pct": _pct100(_weighted("流局率")),
+        "reach_rate_pct": _pct100(_weighted("立直率")),
+        "furo_rate_pct": _pct100(_weighted("副露率")),
+        "avg_win_pts": _round_opt(_weighted("平均打点"), 0),
+        "avg_deal_pts": _round_opt(_weighted("平均铳点"), 0),
+        "net_pts_per_kyoku": _round_opt(_weighted("净打点效率"), 1),
+        "reach_agari_rate_pct": _pct100(_weighted("立直后和牌率")),
+        "reach_houjuu_rate_pct": _pct100(_weighted("立直后放铳率")),
+        "furo_agari_rate_pct": _pct100(_weighted("副露后和牌率")),
+        "furo_houjuu_rate_pct": _pct100(_weighted("副露后放铳率")),
+        "dama_rate_pct": _pct100(_weighted("默听率")),
+        "ippatsu_rate_pct": _pct100(_weighted("一发率")),
+        "uradora_rate_pct": _pct100(_weighted("里宝率")),
+        "blown_rate_pct": _pct100(_weighted("被炸率")),
+        "yakuman": _sum_int("役满"),
+        "counted_yakuman": _sum_int("累计役满"),
+        "max_han": _max_int("最大累计番数"),
     }
 
 
@@ -597,7 +801,7 @@ def _compute_vs_baseline(
     my_fourth = (rank_dist.get("4") or {}).get("rate_pct")
     return {
         "room": target_room,
-        "room_label": (raw.get("rooms") or dataset.ROOM_LABEL).get(target_room, target_room),
+        "room_label": _extract_room_labels(raw, "4p").get(target_room, target_room),
         "dan": target_dan,
         "dan_label": _dan_label(target_dan),
         "benchmark": {
@@ -895,11 +1099,18 @@ def impl_get_overview(
                 "furo_agari_rate_pct": _pct(furo_agari, furo_hands),
                 "furo_houjuu_rate_pct": _pct(furo_houjuu, furo_hands),
             }
+    else:
+        efficiency = _extract_3p_efficiency(raw, applied_rooms=applied.get("rooms"))
 
     rp = raw.get("rankPoints") or {}
-    progress = _extract_rank_progress(all_games, rp)
+    resolved_stable = (
+        _resolve_3p_stable(raw, rp, all_games, applied_rooms=applied.get("rooms"))
+        if variant == "3p"
+        else rp.get("stable")
+    )
+    progress = _extract_rank_progress(all_games, rp, stable=resolved_stable)
     recent_form = _compute_recent_form(filtered)
-    room_labels = raw.get("rooms") or dataset.ROOM_LABEL
+    room_labels = _extract_room_labels(raw, variant)
 
     rank_points_full = {
         "scope": "full_dataset",
@@ -914,7 +1125,7 @@ def impl_get_overview(
         "peak_max": progress["peak_max"],
         "peak_text": progress["peak_text"],
         "main_room": rp.get("mainRoom"),
-        "stable": rp.get("stable"),
+        "stable": resolved_stable,
         "expected_pt_per_game": progress["expected_pt_per_game"],
         "est_games_to_promote": progress["est_games_to_promote"],
     }
@@ -938,6 +1149,11 @@ def impl_get_overview(
     notes: list[str] = []
     if any(applied.get(k) is not None for k in ("date_from", "date_to", "rooms", "ranks", "last_n_games")):
         notes.append("rank_points 段位分与安定段位基于全量主战场数据集，其余指标均按当前筛选切片计算。")
+    if variant == "3p" and efficiency:
+        if any(applied.get(k) is not None for k in ("date_from", "date_to", "ranks", "last_n_games")):
+            notes.append("三麻牌效率来自牌谱屋房间全量聚合，不随时间/顺位/近N局切片变化。")
+        elif len(efficiency.get("source_rooms") or []) > 1:
+            notes.append("三麻全房间牌效率按各房间局数加权汇总（牌谱屋聚合口径）。")
     meta = _build_meta(
         matched_games=n,
         analyzed_games=summary.get("analyzed"),
@@ -971,24 +1187,43 @@ def impl_get_overview(
         card_lines.append(f"1~3位: {r_str} (均顺 {_fmt_num(summary['avg_rank'], '.3f')})")
 
     if efficiency:
-        card_lines.append(
-            f"和/铳: {_fmt_num(efficiency['agari_rate_pct'], '.2f', '%')} / {_fmt_num(efficiency['houjuu_rate_pct'], '.2f', '%')} "
-            f"(差 {_fmt_num(efficiency['agari_houjuu_diff_pct'], '+.2f', '%')}) | "
-            f"副露/立直: {_fmt_num(efficiency['furo_rate_pct'], '.2f', '%')} / {_fmt_num(efficiency['reach_rate_pct'], '.2f', '%')}"
-        )
-        card_lines.append(
-            f"平均打点/铳点: {int(efficiency['avg_win_pts']) if efficiency['avg_win_pts'] is not None else '-'} / "
-            f"{int(efficiency['avg_deal_pts']) if efficiency['avg_deal_pts'] is not None else '-'} | "
-            f"Mortal Rating 中位: {_fmt_num(summary.get('median_rating'), '.2f')} (一致率 {_fmt_num(summary.get('mean_match_rate_pct'), '.2f', '%')})"
-        )
-    stable = rp.get("stable") or {}
+        if variant == "3p":
+            agg_tag = f"[全量聚合{efficiency.get('source_games', 0)}战] " if efficiency.get("scope") == "room_aggregate" else ""
+            card_lines.append(
+                f"{agg_tag}和/铳: {_fmt_num(efficiency['agari_rate_pct'], '.2f', '%')} / {_fmt_num(efficiency['houjuu_rate_pct'], '.2f', '%')} "
+                f"(差 {_fmt_num(efficiency['agari_houjuu_diff_pct'], '+.2f', '%')}) | "
+                f"副露/立直: {_fmt_num(efficiency['furo_rate_pct'], '.2f', '%')} / {_fmt_num(efficiency['reach_rate_pct'], '.2f', '%')}"
+            )
+            card_lines.append(
+                f"平均打点/铳点: {int(efficiency['avg_win_pts']) if efficiency['avg_win_pts'] is not None else '-'} / "
+                f"{int(efficiency['avg_deal_pts']) if efficiency['avg_deal_pts'] is not None else '-'} | "
+                f"净打点效率: {_fmt_num(efficiency.get('net_pts_per_kyoku'), '+.0f', '/局')} | "
+                f"自摸率: {_fmt_num(efficiency.get('tsumo_rate_of_agari_pct'), '.2f', '%')}"
+            )
+        else:
+            card_lines.append(
+                f"和/铳: {_fmt_num(efficiency['agari_rate_pct'], '.2f', '%')} / {_fmt_num(efficiency['houjuu_rate_pct'], '.2f', '%')} "
+                f"(差 {_fmt_num(efficiency['agari_houjuu_diff_pct'], '+.2f', '%')}) | "
+                f"副露/立直: {_fmt_num(efficiency['furo_rate_pct'], '.2f', '%')} / {_fmt_num(efficiency['reach_rate_pct'], '.2f', '%')}"
+            )
+            card_lines.append(
+                f"平均打点/铳点: {int(efficiency['avg_win_pts']) if efficiency['avg_win_pts'] is not None else '-'} / "
+                f"{int(efficiency['avg_deal_pts']) if efficiency['avg_deal_pts'] is not None else '-'} | "
+                f"Mortal Rating 中位: {_fmt_num(summary.get('median_rating'), '.2f')} (一致率 {_fmt_num(summary.get('mean_match_rate_pct'), '.2f', '%')})"
+            )
+    stable = resolved_stable if isinstance(resolved_stable, dict) else {}
     if stable.get("label"):
         promo_txt = (
             f", 预计 {progress['est_games_to_promote']} 战后升段"
             if progress["est_games_to_promote"] is not None
             else ""
         )
-        card_lines.append(f"安定段: {stable['label']}{promo_txt}")
+        room_ctx = ""
+        if variant == "3p" and stable.get("room"):
+            s_room_lbl = room_labels.get(stable["room"], stable["room"])
+            s_games = stable.get("games")
+            room_ctx = f" ({s_room_lbl}{s_games}战)" if s_games else f" ({s_room_lbl})"
+        card_lines.append(f"安定段: {stable['label']}{room_ctx}{promo_txt}")
     if vs_baseline:
         dlt = vs_baseline["delta"]
         card_lines.append(
@@ -1034,7 +1269,7 @@ def impl_query_games(
     limit: int = 20,
 ) -> dict[str, Any]:
     raw = _load_dataset(ctx, variant)
-    room_labels = raw.get("rooms") or dataset.ROOM_LABEL
+    room_labels = _extract_room_labels(raw, variant)
     all_games = raw.get("games") or []
     filtered, applied = filter_games(
         all_games,
@@ -1202,7 +1437,7 @@ def impl_get_game_review(
         )
     )
     capped = max(1, min(int(limit or 30), 100))
-    room_labels = raw.get("rooms") or dataset.ROOM_LABEL
+    room_labels = _extract_room_labels(raw, "4p")
     norm_skills = _normalize_game_skills(target.get("skills"))
 
     dev_by_kind: dict[str, dict[str, Any]] = {}
@@ -1302,7 +1537,7 @@ def impl_get_top_blunders(
     game_by_uuid = {g["uuid"]: g for g in filtered if g.get("uuid")}
     full_map = _read_full_decisions(ctx.data_dir)
     kind_set = {k.strip().lower() for k in kinds if k and k.strip()} if kinds else None
-    room_labels = raw.get("rooms") or dataset.ROOM_LABEL
+    room_labels = _extract_room_labels(raw, "4p")
 
     pool: list[dict[str, Any]] = []
     for uid, g in game_by_uuid.items():
@@ -1413,7 +1648,7 @@ def impl_get_diagnosis(
     include_selfcheck: bool = False,
 ) -> dict[str, Any]:
     raw = _load_dataset(ctx, "4p")
-    room_labels = raw.get("rooms") or dataset.ROOM_LABEL
+    room_labels = _extract_room_labels(raw, "4p")
     all_games = raw.get("games") or []
     filtered, applied = filter_games(
         all_games,
