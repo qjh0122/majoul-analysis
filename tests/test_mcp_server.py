@@ -281,49 +281,74 @@ def test_create_server_registers_nine_tools() -> None:
     pytest.importorskip("mcp")
     server = mcp_server.create_server()
     assert server is not None
+    expected_fields = {
+        "get_status": "formatted_summary",
+        "get_overview": "formatted_card",
+        "query_games": "formatted_table",
+        "get_game_review": "formatted_card",
+        "get_top_blunders": "formatted_list",
+        "get_diagnosis": "formatted_card",
+        "preview_sync": "formatted_summary",
+        "start_sync": "formatted_summary",
+        "get_sync_status": "formatted_status",
+    }
+    tool_mgr = getattr(server, "_tool_manager", None)
+    if tool_mgr is not None and hasattr(tool_mgr, "list_tools"):
+        tools = {t.name: t.description or "" for t in tool_mgr.list_tools()}
+        assert set(tools) == set(expected_fields)
+        for name, field in expected_fields.items():
+            assert "展示规范" in tools[name], f"{name} missing 展示规范"
+            assert field in tools[name], f"{name} missing {field}"
+            assert len(tools[name]) <= 220, f"{name} description too long ({len(tools[name])})"
 
 
 def test_v2_formatted_outputs_and_new_fields(tmp_path: Path) -> None:
     ctx = _build_fixture(tmp_path)
 
-    # 1. get_status：含 formatted_summary、meta、yescaptcha_configured、report_html
+    # 1. get_status：含 formatted_summary（位于首键）、meta、yescaptcha_configured、report_html
     st = mcp_server.impl_get_status(ctx)
+    assert next(iter(st)) == "formatted_summary"
     assert st["meta"]["schema_version"] == mcp_server.MCP_SCHEMA_VERSION
     assert st["yescaptcha_configured"] is True
     assert "report_html" in st
     assert "【主号状态】" in st["formatted_summary"]
 
-    # 2. get_overview：含 recent_form、style_tags、meta（小样本提示）、formatted_card
+    # 2. get_overview：含 recent_form、style_tags、meta（小样本提示）、formatted_card（位于首键）
     ov = mcp_server.impl_get_overview(ctx)
+    assert next(iter(ov)) == "formatted_card"
     assert ov["recent_form"]["recent_ranks"] == [4, 1, 2]
     assert ov["recent_form"]["recent_ranks_str"] == "[412]"
     assert ov["meta"]["sample_warning"] is not None
     assert "最近战绩: [412]" in ov["formatted_card"]
     assert isinstance(ov["style_tags"], list)
 
-    # 3. query_games：支持 last_n_games、slice_summary 与 formatted_table
+    # 3. query_games：支持 last_n_games、slice_summary 与 formatted_table（位于首键）
     qg = mcp_server.impl_query_games(ctx, last_n_games=2)
+    assert next(iter(qg)) == "formatted_table"
     assert qg["matched_games"] == 2
     assert qg["slice_summary"]["matched_games"] == 2
     assert "| 时间 |" in qg["formatted_table"]
 
-    # 4. get_game_review：skills 归一化为结构化对象、含 deviation_by_kind 与 formatted_card
+    # 4. get_game_review：skills 归一化为结构化对象、含 deviation_by_kind 与 formatted_card（位于首键）
     rev = mcp_server.impl_get_game_review(ctx, uuid="latest")
+    assert next(iter(rev)) == "formatted_card"
     assert isinstance(rev["game"]["skills"]["defense"], dict)
     assert rev["game"]["skills"]["defense"]["label"] == "防守"
     assert rev["game"]["kyoku"] == 10
     assert rev["deviation_by_kind"]["defense"]["count"] == 2
     assert "【单局复盘】" in rev["formatted_card"]
 
-    # 5. get_top_blunders：支持 min_q_loss、含 distribution 与 formatted_list
+    # 5. get_top_blunders：支持 min_q_loss、含 distribution 与 formatted_list（位于首键）
     bl = mcp_server.impl_get_top_blunders(ctx, min_q_loss=0.4)
+    assert next(iter(bl)) == "formatted_list"
     assert bl["total_matching_deviations"] == 2
     assert all(b["qLoss"] >= 0.4 for b in bl["blunders"])
     assert bl["distribution"]["total_q_loss"] > 0
     assert "【全局恶手榜】" in bl["formatted_list"]
 
-    # 6. get_diagnosis：默认不附 selfcheck，含 q_loss_share_pct、findings、formatted_card
+    # 6. get_diagnosis：默认不附 selfcheck，含 q_loss_share_pct、findings、formatted_card（位于首键）
     diag_default = mcp_server.impl_get_diagnosis(ctx, rooms=["玉之间"])
+    assert next(iter(diag_default)) == "formatted_card"
     assert diag_default["selfcheck"] is None
     assert diag_default["skills"]["defense"]["q_loss_share_pct"] is not None
     assert len(diag_default["findings"]) >= 1
@@ -332,6 +357,76 @@ def test_v2_formatted_outputs_and_new_fields(tmp_path: Path) -> None:
     diag_full = mcp_server.impl_get_diagnosis(ctx, rooms=["玉之间"], include_selfcheck=True)
     assert diag_full["selfcheck"] is not None
 
-    # 7. diagnose_sync_log 提取 effective_workers
+    # 7. get_sync_status 未命中分支也返回首键 formatted_status
+    missing_sync = mcp_server.impl_get_sync_status(ctx, job_id="sync-nonexistent-999999")
+    assert next(iter(missing_sync)) == "formatted_status"
+    assert missing_sync["found"] is False
+
+    # 8. diagnose_sync_log 提取 effective_workers
     d_w = mcp_server.diagnose_sync_log("==== [2/6] 跑 Mortal 评分 ====\n动态并发 3 进程\n", None, 5)
     assert d_w["effective_workers"] == 3
+
+
+def test_formatting_polish_kyoku_decimals_ts_and_truncation(tmp_path: Path) -> None:
+    # 1. 0-based kyoku 映射（含本场与已可读中文透传）
+    assert mcp_server._format_kyoku(0) == "东1局"
+    assert mcp_server._format_kyoku("3") == "东4局"
+    assert mcp_server._format_kyoku(4) == "南1局"
+    assert mcp_server._format_kyoku("7") == "南4局"
+    assert mcp_server._format_kyoku(8) == "西1局"
+    assert mcp_server._format_kyoku("4", 2) == "南1局2本场"
+    assert mcp_server._format_kyoku("东2局", 0) == "东2局"
+    assert mcp_server._format_kyoku("东2局", 1) == "东2局1本场"
+
+    ctx = _build_fixture(tmp_path)
+
+    # 2. get_status 时间戳去 T 且截到分钟
+    st = mcp_server.impl_get_status(ctx)
+    assert "2026-12-18 20:00" in st["formatted_summary"]
+    assert "2026-12-18T20:00" not in st["formatted_summary"]
+
+    # 3. 固定小数位（均顺 3 位、胜率/Rating 2 位、均损 4 位）
+    ov4 = mcp_server.impl_get_overview(ctx, ranks=[4])
+    assert "(均顺 4.000)" in ov4["formatted_card"]
+    assert "Rating 中位: 82.50 (一致率 76.00%)" in ov4["formatted_card"]
+
+    diag = mcp_server.impl_get_diagnosis(ctx, rooms=["玉之间"])
+    assert "中位 Rating 82.50" in diag["formatted_card"]
+    assert "均损 0.1000" in diag["formatted_card"]
+
+    # 4. get_game_review 超过 10 手给出截断提示 + 0-based 局名映射
+    dec_path = ctx.data_dir / "mortal_decisions.csv"
+    with dec_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "uuid", "kyoku", "honba", "junme", "tehai",
+                "actual", "expected", "confidence", "q_loss", "kind", "shanten",
+            ],
+        )
+        writer.writeheader()
+        for i in range(12):
+            writer.writerow(
+                {
+                    "uuid": "g-003",
+                    "kyoku": str(i % 8),
+                    "honba": 1 if i == 0 else 0,
+                    "junme": 2 + i,
+                    "tehai": "1m2m3m",
+                    "actual": "打 5p",
+                    "expected": "打 9p",
+                    "confidence": 0.9,
+                    "q_loss": round(1.5 - i * 0.05, 3),
+                    "kind": "heqie",
+                    "shanten": 2,
+                }
+            )
+    rev = mcp_server.impl_get_game_review(ctx, uuid="g-003")
+    assert "Rating 82.50 | 一致率 76.00%" in rev["formatted_card"]
+    assert "东1局1本场 2巡" in rev["formatted_card"]
+    assert "南1局 6巡" in rev["formatted_card"]
+    assert "…其余 2 手略（详见 deviations）" in rev["formatted_card"]
+
+    bl = mcp_server.impl_get_top_blunders(ctx, limit=5)
+    assert "东1局1本场 2巡" in bl["formatted_list"]
+    assert "南1局 6巡" in bl["formatted_list"]

@@ -331,6 +331,43 @@ def _format_time_ago(value: str | None, *, now: datetime | None = None) -> str |
     return f"{days // 30}个月前"
 
 
+def _format_short_ts(value: str | None) -> str:
+    """统一将 ISO / 空格时间戳格式化为 YYYY-MM-DD HH:MM（截到分钟，去 T）。"""
+    if not value:
+        return "-"
+    return str(value).strip().replace("T", " ")[:16]
+
+
+def _fmt_num(val: Any, spec: str, suffix: str = "") -> str:
+    """按固定小数位格式化数值，缺值返回 '-'。"""
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return f"{val:{spec}}{suffix}"
+    return "-"
+
+
+def _format_kyoku(kyoku: Any, honba: Any = 0) -> str:
+    """将 0-based kyoku 编号转为可读局名（0-3 东1-4局，4-7 南1-4局，8-11 西1-4局，12-15 北1-4局）。"""
+    if kyoku is None or kyoku == "":
+        return ""
+    text = str(kyoku).strip()
+    label = text
+    try:
+        v = int(text)
+    except ValueError:
+        v = -1
+    if v >= 0:
+        winds = ("东", "南", "西", "北")
+        wind = winds[v // 4] if (v // 4) < len(winds) else f"第{v // 4 + 1}场"
+        label = f"{wind}{(v % 4) + 1}局"
+    try:
+        h = int(honba or 0)
+    except (TypeError, ValueError):
+        h = 0
+    if h > 0 and "本场" not in label:
+        label = f"{label}{h}本场"
+    return label
+
+
 def _build_meta(
     *,
     matched_games: int | None = None,
@@ -754,7 +791,7 @@ def impl_get_status(ctx: PrimaryContext) -> dict[str, Any]:
         dan4 = (d4.get("dan_progress") or {}).get("current") or d4.get("latest_dan") or "-"
         ago4 = f"（{d4['last_game_ago']}）" if d4.get("last_game_ago") else ""
         lines.append(
-            f"四麻：{d4['games']} 局（已评 {d4['analyzed']} / 未评 {d4['unscored']}）| 段位 {dan4} | 最近对局 {d4.get('last_game') or '-'}{ago4}"
+            f"四麻：{d4['games']} 局（已评 {d4['analyzed']} / 未评 {d4['unscored']}）| 段位 {dan4} | 最近对局 {_format_short_ts(d4.get('last_game'))}{ago4}"
         )
     else:
         lines.append("四麻：未生成数据集")
@@ -762,13 +799,13 @@ def impl_get_status(ctx: PrimaryContext) -> dict[str, Any]:
     if d3.get("exists"):
         dan3 = (d3.get("dan_progress") or {}).get("current") or d3.get("latest_dan") or "-"
         ago3 = f"（{d3['last_game_ago']}）" if d3.get("last_game_ago") else ""
-        lines.append(f"三麻：{d3['games']} 局 | 段位 {dan3} | 最近对局 {d3.get('last_game') or '-'}{ago3}")
+        lines.append(f"三麻：{d3['games']} 局 | 段位 {dan3} | 最近对局 {_format_short_ts(d3.get('last_game'))}{ago3}")
     audit_str = "通过" if (info["audit"] and info["audit"]["ok"]) else ("未检查" if not info["audit"] else f"异常({len(info['audit']['errors'])}错)")
-    rep_str = f"已生成 {report_info['size_kb']}KB（{report_info.get('updated_ago') or report_info.get('updated_at')}）" if report_info.get("exists") else "未生成"
+    rep_str = f"已生成 {_fmt_num(report_info.get('size_kb'), '.1f', 'KB')}（{report_info.get('updated_ago') or _format_short_ts(report_info.get('updated_at'))}）" if report_info.get("exists") else "未生成"
     job_str = f"运行中({active_job['job_id']})" if active_job else "空闲"
     lines.append(f"报表：{rep_str} | 对账：{audit_str} | 同步任务：{job_str} | YesCaptcha：{'已配置' if yescaptcha_configured else '未配置'}")
     info["formatted_summary"] = "\n".join(lines)
-    return info
+    return {"formatted_summary": info["formatted_summary"], **{k: v for k, v in info.items() if k != "formatted_summary"}}
 
 
 def impl_get_overview(
@@ -925,24 +962,24 @@ def impl_get_overview(
             f"{rank_dist[str(i)]['rate_pct']:.1f}%" if rank_dist[str(i)]["rate_pct"] is not None else "-"
             for i in range(1, 5)
         )
-        card_lines.append(f"1~4位: {r_str} (均顺 {summary['avg_rank'] if summary['avg_rank'] is not None else '-'})")
+        card_lines.append(f"1~4位: {r_str} (均顺 {_fmt_num(summary['avg_rank'], '.3f')})")
     else:
         r_str = ", ".join(
             f"{rank_dist[str(i)]['rate_pct']:.1f}%" if rank_dist[str(i)]["rate_pct"] is not None else "-"
             for i in range(1, 4)
         )
-        card_lines.append(f"1~3位: {r_str} (均顺 {summary['avg_rank'] if summary['avg_rank'] is not None else '-'})")
+        card_lines.append(f"1~3位: {r_str} (均顺 {_fmt_num(summary['avg_rank'], '.3f')})")
 
     if efficiency:
         card_lines.append(
-            f"和/铳: {efficiency['agari_rate_pct']}% / {efficiency['houjuu_rate_pct']}% "
-            f"(差 {efficiency['agari_houjuu_diff_pct']:+}%) | "
-            f"副露/立直: {efficiency['furo_rate_pct']}% / {efficiency['reach_rate_pct']}%"
+            f"和/铳: {_fmt_num(efficiency['agari_rate_pct'], '.2f', '%')} / {_fmt_num(efficiency['houjuu_rate_pct'], '.2f', '%')} "
+            f"(差 {_fmt_num(efficiency['agari_houjuu_diff_pct'], '+.2f', '%')}) | "
+            f"副露/立直: {_fmt_num(efficiency['furo_rate_pct'], '.2f', '%')} / {_fmt_num(efficiency['reach_rate_pct'], '.2f', '%')}"
         )
         card_lines.append(
             f"平均打点/铳点: {int(efficiency['avg_win_pts']) if efficiency['avg_win_pts'] is not None else '-'} / "
             f"{int(efficiency['avg_deal_pts']) if efficiency['avg_deal_pts'] is not None else '-'} | "
-            f"Mortal Rating 中位: {summary.get('median_rating')} (一致率 {summary.get('mean_match_rate_pct')}%)"
+            f"Mortal Rating 中位: {_fmt_num(summary.get('median_rating'), '.2f')} (一致率 {_fmt_num(summary.get('mean_match_rate_pct'), '.2f', '%')})"
         )
     stable = rp.get("stable") or {}
     if stable.get("label"):
@@ -966,6 +1003,7 @@ def impl_get_overview(
         card_lines.append(f"提示: {meta['sample_warning']}")
 
     return {
+        "formatted_card": "\n".join(card_lines),
         "player": {"name": ctx.player_name, "sapkId": ctx.player_id},
         "variant": variant,
         "total_games_in_dataset": len(all_games),
@@ -978,7 +1016,6 @@ def impl_get_overview(
         "vs_baseline": vs_baseline,
         "style_tags": style_tags,
         "meta": meta,
-        "formatted_card": "\n".join(card_lines),
     }
 
 
@@ -1093,6 +1130,7 @@ def impl_query_games(
         last_game=filtered[0].get("startTime") if filtered else None,
     )
     return {
+        "formatted_table": "\n".join(tbl_lines) if items else "（无匹配对局）",
         "player": {"name": ctx.player_name, "sapkId": ctx.player_id},
         "variant": variant,
         "total_games_in_dataset": len(all_games),
@@ -1102,7 +1140,6 @@ def impl_query_games(
         "slice_summary": slice_summary,
         "games": items,
         "meta": meta,
-        "formatted_table": "\n".join(tbl_lines) if items else "（无匹配对局）",
     }
 
 
@@ -1179,26 +1216,33 @@ def impl_get_game_review(
     sc_val = target.get("scoreDelta")
     sc_txt = f"{sc_val:+d}" if isinstance(sc_val, (int, float)) else "-"
     card_lines = [
-        f"【单局复盘】{(target.get('startTime') or '')[:16].replace('T', ' ')} | {room_lbl} | {target.get('rank')}位 ({sc_txt}) | Rating {target.get('rating')} | 一致率 {target.get('matchRate')}%",
+        f"【单局复盘】{_format_short_ts(target.get('startTime'))} | {room_lbl} | {target.get('rank')}位 ({sc_txt}) | Rating {_fmt_num(target.get('rating'), '.2f')} | 一致率 {_fmt_num(target.get('matchRate'), '.2f', '%')}",
         f"局数: {target.get('kyoku', '-')}局 | 和/铳: {target.get('agari', '-')}/{target.get('houjuu', '-')} | 立直/副露: {target.get('reach', '-')}/{target.get('furoHands', '-')} | 偏离手数: {len(filtered_devs)}",
     ]
     if norm_skills:
         sk_parts = [
-            f"{v['label']} {v['match_rate_pct']}%(均损{v['avg_q_loss']})"
+            f"{v['label']} {_fmt_num(v['match_rate_pct'], '.2f', '%')}(均损{_fmt_num(v['avg_q_loss'], '.4f')})"
             for v in norm_skills.values()
             if v.get("decisions")
         ]
         if sk_parts:
             card_lines.append("四维: " + " | ".join(sk_parts))
-    for idx, d in enumerate(filtered_devs[: min(10, capped)], 1):
-        ql = f"{d['qLoss']:.3f}" if isinstance(d.get("qLoss"), (int, float)) else "-"
+    shown_n = min(10, capped, len(filtered_devs))
+    for idx, d in enumerate(filtered_devs[:shown_n], 1):
+        ql = _fmt_num(d.get("qLoss"), ".3f")
+        kyoku_txt = _format_kyoku(d.get("kyoku"), d.get("honba"))
+        loc_txt = f"{kyoku_txt} {d.get('junme', '?')}巡" if kyoku_txt else f"{d.get('junme', '?')}巡"
         card_lines.append(
             f"  {idx}. [{d.get('kindLabel') or SKILL_LABELS.get(d.get('kind', ''), '何切')}] "
-            f"{d.get('kyoku', '')} {d.get('junme', '?')}巡 | 实战 {d.get('actual', '')} → 推荐 {d.get('expected', '')} (Q损 {ql})"
+            f"{loc_txt} | 实战 {d.get('actual', '')} → 推荐 {d.get('expected', '')} (Q损 {ql})"
         )
+    omitted = len(filtered_devs) - shown_n
+    if omitted > 0:
+        card_lines.append(f"  …其余 {omitted} 手略（详见 deviations）")
 
     meta = _build_meta(imported_at=raw.get("importedAt"), last_game=target.get("startTime"))
     return {
+        "formatted_card": "\n".join(card_lines),
         "player": {"name": ctx.player_name, "sapkId": ctx.player_id},
         "source": source,
         "game": {
@@ -1228,7 +1272,6 @@ def impl_get_game_review(
         "returned": min(len(filtered_devs), capped),
         "deviations": filtered_devs[:capped],
         "meta": meta,
-        "formatted_card": "\n".join(card_lines),
     }
 
 
@@ -1329,14 +1372,16 @@ def impl_get_top_blunders(
     }
     scope_txt = _scope_label(applied, room_labels, variant="4p")
     list_lines = [
-        f"【全局恶手榜】{scope_txt} | 命中 {len(pool)} 手（累计 Q 损 {distribution['total_q_loss']}）| 展示 Top {min(len(pool), capped)}"
+        f"【全局恶手榜】{scope_txt} | 命中 {len(pool)} 手（累计 Q 损 {_fmt_num(distribution['total_q_loss'], '.3f')}）| 展示 Top {min(len(pool), capped)}"
     ]
     for idx, d in enumerate(pool[:capped], 1):
         t_s = (d.get("startTime") or "")[:10]
-        ql_s = f"{d['qLoss']:.3f}" if isinstance(d.get("qLoss"), (int, float)) else "-"
+        ql_s = _fmt_num(d.get("qLoss"), ".3f")
+        kyoku_txt = _format_kyoku(d.get("kyoku"), d.get("honba"))
+        loc_txt = f"{kyoku_txt} {d.get('junme', '?')}巡" if kyoku_txt else f"{d.get('junme', '?')}巡"
         list_lines.append(
             f"{idx}. [{d['kindLabel']}] {t_s} {d.get('roomLabel', '')} {d.get('rank')}位 | "
-            f"{d.get('kyoku', '')} {d.get('junme', '?')}巡 | 实战 {d.get('actual', '')} → 推荐 {d.get('expected', '')} (Q损 {ql_s})"
+            f"{loc_txt} | 实战 {d.get('actual', '')} → 推荐 {d.get('expected', '')} (Q损 {ql_s})"
         )
 
     meta = _build_meta(
@@ -1345,6 +1390,7 @@ def impl_get_top_blunders(
         last_game=filtered[0].get("startTime") if filtered else None,
     )
     return {
+        "formatted_list": "\n".join(list_lines),
         "player": {"name": ctx.player_name, "sapkId": ctx.player_id},
         "matched_games": len(filtered),
         "total_matching_deviations": len(pool),
@@ -1353,7 +1399,6 @@ def impl_get_top_blunders(
         "distribution": distribution,
         "blunders": pool[:capped],
         "meta": meta,
-        "formatted_list": "\n".join(list_lines),
     }
 
 
@@ -1471,7 +1516,7 @@ def impl_get_diagnosis(
             {
                 "dimension": f"单手短板·{ws['label']}",
                 "severity": "high",
-                "evidence": f"{ws['label']}一致率 {ws['match_rate_pct']}%，单手平均 Q 损 {ws['avg_q_loss']}（占总 Q 损 {ws['q_loss_share_pct']}%）",
+                "evidence": f"{ws['label']}一致率 {_fmt_num(ws['match_rate_pct'], '.2f', '%')}，单手平均 Q 损 {_fmt_num(ws['avg_q_loss'], '.4f')}（占总 Q 损 {_fmt_num(ws['q_loss_share_pct'], '.2f', '%')}）",
                 "action": f"优先用 get_top_blunders(kinds=['{weakest_kind}']) 复盘 Top 10 恶手，集中修正{ws['label']}决策。",
             }
         )
@@ -1484,7 +1529,7 @@ def impl_get_diagnosis(
                 {
                     "dimension": f"总失分主因·{ts['label']}",
                     "severity": "medium",
-                    "evidence": f"{ts['label']}累计 Q 损 {ts['total_q_loss']}，占全部失分 {ts['q_loss_share_pct']}%（一致率 {ts['match_rate_pct']}%）",
+                    "evidence": f"{ts['label']}累计 Q 损 {_fmt_num(ts['total_q_loss'], '.3f')}，占全部失分 {_fmt_num(ts['q_loss_share_pct'], '.2f', '%')}（一致率 {_fmt_num(ts['match_rate_pct'], '.2f', '%')}）",
                     "action": f"尽管单手均损并非最高，但{ts['label']}出手频次高，提升其基础功收益最大。",
                 }
             )
@@ -1496,7 +1541,7 @@ def impl_get_diagnosis(
             {
                 "dimension": "巡目偏离·序盘",
                 "severity": "medium",
-                "evidence": f"早巡(1-6)偏离率 {early_r}% 明显高于中巡(7-12) {mid_r}% 与晚巡(13+) {late_r}%",
+                "evidence": f"早巡(1-6)偏离率 {_fmt_num(early_r, '.2f', '%')} 明显高于中巡(7-12) {_fmt_num(mid_r, '.2f', '%')} 与晚巡(13+) {_fmt_num(late_r, '.2f', '%')}",
                 "action": "重点检查序盘字牌留切顺序、孤张价值与牌效/打点路线选择。",
             }
         )
@@ -1505,7 +1550,7 @@ def impl_get_diagnosis(
             {
                 "dimension": "巡目偏离·终盘",
                 "severity": "medium",
-                "evidence": f"晚巡(13+)偏离率 {late_r}% 高于中巡 {mid_r}%",
+                "evidence": f"晚巡(13+)偏离率 {_fmt_num(late_r, '.2f', '%')} 高于中巡 {_fmt_num(mid_r, '.2f', '%')}",
                 "action": "重点复盘终盘攻守切换、弃和兜牌与形式听牌判断。",
             }
         )
@@ -1517,7 +1562,7 @@ def impl_get_diagnosis(
                 {
                     "dimension": "运势波动",
                     "severity": "info",
-                    "evidence": f"高 Rating 吃四 {unlucky_n} 局 vs 低 Rating 吃一 {lucky_n} 局（中位 Rating {divergence.get('median_rating')}）",
+                    "evidence": f"高 Rating 吃四 {unlucky_n} 局 vs 低 Rating 吃一 {lucky_n} 局（中位 Rating {_fmt_num(divergence.get('median_rating'), '.2f')}）",
                     "action": "近期存在一定恶调成分，复盘时应以 Mortal 决策质量而非顺位结果为主要依据。",
                 }
             )
@@ -1531,14 +1576,14 @@ def impl_get_diagnosis(
         s = skills_summary[k]
         tag = " ★短板" if k == weakest_kind else ""
         card_lines.append(
-            f"- {s['label']}: 一致率 {s['match_rate_pct']}% | 均损 {s['avg_q_loss']} | 累计 Q 损 {s['total_q_loss']}（占 {s['q_loss_share_pct']}%）{tag}"
+            f"- {s['label']}: 一致率 {_fmt_num(s['match_rate_pct'], '.2f', '%')} | 均损 {_fmt_num(s['avg_q_loss'], '.4f')} | 累计 Q 损 {_fmt_num(s['total_q_loss'], '.3f')}（占 {_fmt_num(s['q_loss_share_pct'], '.2f', '%')}）{tag}"
         )
     card_lines.append(
-        f"巡目偏离: 早(1-6) {early_r}% | 中(7-12) {mid_r}% | 晚(13+) {late_r}%"
+        f"巡目偏离: 早(1-6) {_fmt_num(early_r, '.2f', '%')} | 中(7-12) {_fmt_num(mid_r, '.2f', '%')} | 晚(13+) {_fmt_num(late_r, '.2f', '%')}"
     )
     if scored:
         card_lines.append(
-            f"过程×结果: 中位 Rating {divergence.get('median_rating')} | 高分吃四 {divergence.get('high_rating_4th_count')} 局 / 低分吃一 {divergence.get('low_rating_1st_count')} 局"
+            f"过程×结果: 中位 Rating {_fmt_num(divergence.get('median_rating'), '.2f')} | 高分吃四 {divergence.get('high_rating_4th_count')} 局 / 低分吃一 {divergence.get('low_rating_1st_count')} 局"
         )
     if findings:
         card_lines.append("核心发现:")
@@ -1552,6 +1597,7 @@ def impl_get_diagnosis(
         last_game=filtered[0].get("startTime") if filtered else None,
     )
     return {
+        "formatted_card": "\n".join(card_lines),
         "player": {"name": ctx.player_name, "sapkId": ctx.player_id},
         "total_games_in_dataset": len(all_games),
         "matched_games": len(filtered),
@@ -1565,7 +1611,6 @@ def impl_get_diagnosis(
         "findings": findings,
         "selfcheck": sc_report,
         "meta": meta,
-        "formatted_card": "\n".join(card_lines),
     }
 
 
@@ -1819,6 +1864,7 @@ def impl_preview_sync(ctx: PrimaryContext, *, include_3p: bool = True) -> dict[s
     )
 
     return {
+        "formatted_summary": "\n".join(lines),
         "player": {"name": ctx.player_name, "sapkId": ctx.player_id},
         "local_4p_total": len(paipu_4p),
         "local_4p_scored": len(done_4p),
@@ -1844,7 +1890,6 @@ def impl_preview_sync(ctx: PrimaryContext, *, include_3p: bool = True) -> dict[s
         "yescaptcha": balance_info,
         "active_sync_job": _active_job_summary(),
         "meta": _build_meta(),
-        "formatted_summary": "\n".join(lines),
     }
 
 
@@ -2002,10 +2047,10 @@ def impl_start_sync(
                 except OSError:
                     pass
         return {
+            "formatted_summary": f"【同步拦截】任务 {aj_id} 仍在运行中（阶段：{enriched_active.get('stage', {}).get('title', '运行中')}，已耗时 {enriched_active.get('elapsed_sec', '?')}s），请先通过 get_sync_status 查看进度。",
             "started": False,
             "reason": "已有同步任务正在运行，为避免重复扣费与浏览器冲突，已阻止并发启动。",
             "active_job": enriched_active,
-            "formatted_summary": f"【同步拦截】任务 {aj_id} 仍在运行中（阶段：{enriched_active.get('stage', {}).get('title', '运行中')}，已耗时 {enriched_active.get('elapsed_sec', '?')}s），请先通过 get_sync_status 查看进度。",
         }
 
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
@@ -2093,6 +2138,11 @@ def impl_start_sync(
 
     workers_desc = "自动动态分档(上限3)" if workers_mode == "auto" else f"手动 {safe_workers} 进程"
     return {
+        "formatted_summary": (
+            f"【同步已启动】job_id={job_id} | mode={m} | 含三麻={'是' if include_3p else '否'} | "
+            f"并发={workers_desc} | 重试={safe_rounds}轮"
+            + (f" | 限额={safe_limit}局" if safe_limit > 0 else "")
+        ),
         "started": True,
         "job_id": job_id,
         "mode": m,
@@ -2103,11 +2153,6 @@ def impl_start_sync(
         "limit": safe_limit,
         "baseline": {"paipu_4p": base_paipu, "scored_4p": base_done, "paipu_3p": base_paipu_3p},
         "message": "同步任务已在后台启动，请使用 get_sync_status 查询实时进度。",
-        "formatted_summary": (
-            f"【同步已启动】job_id={job_id} | mode={m} | 含三麻={'是' if include_3p else '否'} | "
-            f"并发={workers_desc} | 重试={safe_rounds}轮"
-            + (f" | 限额={safe_limit}局" if safe_limit > 0 else "")
-        ),
     }
 
 
@@ -2127,12 +2172,21 @@ def impl_get_sync_status(
 ) -> dict[str, Any]:
     target_id = (job_id or "").strip() or _find_latest_job_id()
     if not target_id:
-        return {"found": False, "message": "本地尚无同步任务记录。"}
+        return {
+            "formatted_status": "【同步进度】本地尚无同步任务记录。",
+            "found": False,
+            "message": "本地尚无同步任务记录。",
+        }
 
     meta_path = JOBS_DIR / f"{target_id}.json"
     log_path = JOBS_DIR / f"{target_id}.log"
     if not meta_path.exists():
-        return {"found": False, "job_id": target_id, "message": f"找不到任务记录：{target_id}"}
+        return {
+            "formatted_status": f"【同步进度】找不到任务记录：{target_id}",
+            "found": False,
+            "job_id": target_id,
+            "message": f"找不到任务记录：{target_id}",
+        }
 
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     pid = int(meta.get("pid") or 0)
@@ -2226,6 +2280,7 @@ def impl_get_sync_status(
     )
 
     return {
+        "formatted_status": formatted_status,
         "found": True,
         "job_id": target_id,
         "mode": meta.get("mode"),
@@ -2261,7 +2316,6 @@ def impl_get_sync_status(
         "issues": diag["issues"],
         "audit": audit_summary,
         "log_tail": lines[-n_tail:],
-        "formatted_status": formatted_status,
     }
 
 
@@ -2279,20 +2333,26 @@ def create_server() -> Any:
         instructions=(
             "雀魂对局专属分析与增量同步服务（仅操作本地配置的默认主号）。"
             "所有分析工具均支持时间范围、房间、顺位筛选；同步工具采用「预估→异步启动→查进度」模式。"
+            "展示规范遵循「先底板、再解说」（绝不锁死只贴模板）："
+            "状态与同步工具先原样输出 formatted_summary/formatted_status，下方再按需补充状态简评或异常提醒；"
+            "战绩总览与四维诊断先原样输出 formatted_card 作为首屏底板（勿重排为重复大表），并在下方结合结构化数据补充关键洞察与建议；"
+            "明细/单局/恶手榜在用户要清单或速览时先贴 formatted_* 再做点评，专项分析或归因追问时按结构化字段自由展开。"
         ),
     )
 
     @mcp.tool(
-        description="查看当前主号四麻/三麻局数、Mortal 评分覆盖率、最后更新时间、数据对齐审计结果及是否有同步任务在运行。"
+        description=(
+            "查看主号四麻/三麻局数、Mortal 评分覆盖率、更新时间、数据对账及同步任务状态。"
+            "展示规范：先原样输出首字段 formatted_summary，下方按需补 1-2 句状态简评或异常/未评提醒，勿重排为长表。"
+        )
     )
     def get_status() -> str:
         return json.dumps(impl_get_status(resolve_primary_context()), ensure_ascii=False, indent=2)
 
     @mcp.tool(
         description=(
-            "获取当前主号战绩总览：均顺、顺位分布、Rating 中位数、牌效率四维（基础/立直/和铳/副露后）及全量段位/安定段位。"
-            "支持按时间范围（date_from/date_to，YYYY-MM-DD）、房间（如 ['王座间','玉之间'] 或 ['south']/['east']）、"
-            "顺位（如 [4] 或 [1,2]）与近 N 局（last_n_games）筛选。"
+            "获取主号战绩总览（均顺、顺位、Rating、牌效率、段位与安定段），支持 date_from/date_to、rooms、ranks、last_n_games 筛选。"
+            "展示规范：泛查先原样输出首字段 formatted_card（勿重拆成大表），再在下方补 2-4 句关键洞察与走势分析；对比追问可自由展开。"
         )
     )
     def get_overview(
@@ -2316,8 +2376,8 @@ def create_server() -> Any:
 
     @mcp.tool(
         description=(
-            "按时间范围、房间、顺位、近 N 局、Rating 区间筛选当前主号的对局列表，支持按时间/Rating/点数排序，"
-            "并返回切片汇总与紧凑表格。sort_by 可选：time_desc / time_asc / rating_asc / rating_desc / score_asc / score_desc。"
+            "按时间/房间/顺位/近N局/Rating筛选对局，支持 sort_by（time/rating/score 的 _asc/_desc）排序，返回切片汇总与表格。"
+            "展示规范：看明细先直贴首字段 formatted_table 并在下方简评走势；归因总结可按 games 与 slice_summary 自由分析。"
         )
     )
     def query_games(
@@ -2349,9 +2409,8 @@ def create_server() -> Any:
 
     @mcp.tool(
         description=(
-            "读取单局四麻的【全量】Mortal 逐手偏离复盘（不受网页 3 条截断限制），按 Q 值损失降序返回。"
-            "uuid 支持传具体对局 uuid，或快捷值 'latest'（最近一局）/ 'worst_rating' / 'best_rating'；"
-            "kinds 可筛选 ['heqie','furo','riichi','defense']。"
+            "读取单局四麻全量 Mortal 逐手偏离复盘，按 Q 损降序。uuid 可传具体值或 'latest'/'worst_rating'/'best_rating'；kinds 筛 heqie/furo/riichi/defense。"
+            "展示规范：单局速览先贴首字段 formatted_card，再结合 deviations 做战术点评；专项追问可自由展开。"
         )
     )
     def get_game_review(
@@ -2371,8 +2430,8 @@ def create_server() -> Any:
 
     @mcp.tool(
         description=(
-            "跨局全局恶手榜（基于全量 mortal_decisions.csv 按 Q 值损失排序），附按类型/巡目分布统计与紧凑列表。"
-            "支持按时间范围、房间、顺位、近 N 局、决策类型（heqie/furo/riichi/defense）、巡目区间与最小 Q 损（min_q_loss）筛选。"
+            "跨局全局恶手榜（全量 mortal_decisions.csv 按 Q 损排序），附类型/巡目分布。支持时间/房间/顺位/近N局/kinds/junme/min_q_loss 筛选。"
+            "展示规范：看榜单先直贴首字段 formatted_list 并在下方归类分析；错因归纳可按 distribution 与 blunders 自由展开。"
         )
     )
     def get_top_blunders(
@@ -2404,8 +2463,8 @@ def create_server() -> Any:
 
     @mcp.tool(
         description=(
-            "获取四维决策画像（何切/副露/立直/防守一致率、均损与 Q 损占比，自动标出短板）、早中晚巡目偏离率、"
-            "过程×结果背离统计与结构化诊断建议（findings + formatted_card）。默认不附带大段自查表，需全量自查时传 include_selfcheck=true。"
+            "获取四维画像（何切/副露/立直/防守一致率与Q损占比）、巡目偏离、过程×结果背离与建议（默认不含自查表，需时传 include_selfcheck=true）。"
+            "展示规范：泛查先原样输出首字段 formatted_card（勿重抄大表），再在下方结合短板补充针对性分析与改进建议。"
         )
     )
     def get_diagnosis(
@@ -2429,8 +2488,8 @@ def create_server() -> Any:
 
     @mcp.tool(
         description=(
-            "同步前免费预估（不花钱、不启浏览器）：探测牌谱屋四麻/三麻新增房间、统计本地未评分缺口、"
-            "查询 YesCaptcha 当前余额并估算费用。"
+            "同步前免费预估（不花钱、不启浏览器）：探测牌谱屋四麻/三麻新增、统计未评分缺口、查 YesCaptcha 余额并估费。"
+            "展示规范：先原样输出首字段 formatted_summary，下方按需补充余额/费用/兜底房间提醒与同步建议。"
         )
     )
     def preview_sync(include_3p: bool = True) -> str:
@@ -2439,10 +2498,8 @@ def create_server() -> Any:
 
     @mcp.tool(
         description=(
-            "后台异步启动当前主号的数据更新任务，立即返回 job_id（含单任务互斥锁防重复扣费）。"
-            "mode 可选：'full'（增量抓取+评分+回填+报表+对账）、'crawl_only'（只抓牌谱不花钱）、"
-            "'score_only'（只补跑未评分局）、'rebuild_only'（0 费用重算统计与报表）。"
-            "workers=0（默认）按待评局数自动动态分档（1局→1, 2-8局→2, 9+局→3，默认自动上限3）；传正整数可手动指定（上限4）。"
+            "后台异步启动主号同步并立即返回 job_id（含互斥锁防重扣）。mode: full/crawl_only/score_only/rebuild_only；workers=0 自动分档(上限3)，手动上限4。"
+            "展示规范：先原样输出首字段 formatted_summary，下方提示用 get_sync_status 查进度即可，勿展开基线明细。"
         )
     )
     def start_sync(
@@ -2464,8 +2521,8 @@ def create_server() -> Any:
 
     @mcp.tool(
         description=(
-            "查询同步任务实时进度（当前阶段、已完成/总待跑局数、重试轮次、是否疑似卡死、脱敏日志尾行、"
-            "故障归类与收尾对账结果）。job_id 省略时查最近一次；传 cancel=true 可安全中止运行中的任务。"
+            "查询同步任务进度（阶段、已完成/待跑数、重试、卡死检测、脱敏日志与对账）。job_id 省略查最近一次；cancel=true 可中止。"
+            "展示规范：先原样输出首字段 formatted_status，下方结合进度、issues 或对账告警给出简短解读与建议，勿整段复读日志。"
         )
     )
     def get_sync_status(
