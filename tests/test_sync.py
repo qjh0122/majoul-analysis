@@ -73,3 +73,16 @@ def test_discover_modes_treats_request_failure_as_having_delta(tmp_path, capsys)
     out = capsys.readouterr().out
     assert "模式 12" in out and "按有增量处理" in out
     assert "模式 9" in out and "HTTP 502" in out
+
+
+def test_discover_modes_treats_404_as_zero_games(tmp_path):
+    def fake_get(url, headers=None, timeout=15):
+        mode = url.split("mode=")[-1]
+        if mode == "12":
+            return _FakeResp(200, {"count": 2})
+        return _FakeResp(404, {})
+
+    with patch.object(sync.requests, "get", side_effect=fake_get):
+        got = sync.discover_modes(999, tmp_path, variant="4p")
+
+    assert got == ["12"]

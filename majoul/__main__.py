@@ -13,6 +13,7 @@
     three    抓三麻聚合数据（无逐局记录）
     report   打包单文件 report.html
     sample   生成合成数据集
+    mcp      启动本地 MCP 分析与同步服务（stdio）
 
 每个子命令都支持 ``--help``。
 """
@@ -26,7 +27,7 @@ from . import __version__
 
 COMMANDS = (
     "crawl", "sync", "review", "batch", "reports", "decisions",
-    "baseline", "dataset", "datasets", "audit", "report", "sample", "three",
+    "baseline", "dataset", "datasets", "audit", "report", "sample", "three", "mcp",
 )
 
 
@@ -56,6 +57,8 @@ def _dispatch(command: str, argv: list[str]) -> int:
         from .audit import main as run
     elif command == "report":
         from .report import main as run
+    elif command == "mcp":
+        from .mcp_server import main as run
     else:
         from .sample import main as run
     return run(argv)

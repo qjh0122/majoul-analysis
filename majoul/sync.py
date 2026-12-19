@@ -47,6 +47,9 @@ def discover_modes(player_id: int, data_dir: Path, variant: str = "4p", timeout:
     for mode, room in table.items():
         try:
             resp = requests.get(f"{api}/player_stats/{player_id}/{start}/{end}?mode={mode}", headers=ua, timeout=timeout)
+            if resp.status_code == 404:
+                # 牌谱屋对从未打过的房间返回 404（即 0 局），不是接口故障
+                continue
             if resp.status_code != 200:
                 print(f"  模式 {mode}（{room}）探测返回 HTTP {resp.status_code}，按有增量处理", flush=True)
                 need.append(mode)

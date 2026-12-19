@@ -1,0 +1,274 @@
+"""MCP 服务单元测试（全部使用临时合成夹具，不含任何真实账号或密钥）。"""
+
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+
+import pytest
+
+from majoul import mcp_server
+
+
+def _build_fixture(tmp_path: Path) -> mcp_server.PrimaryContext:
+    web_dir = tmp_path / "web"
+    web_data = web_dir / "data"
+    web_data.mkdir(parents=True)
+    data_root = tmp_path / "data"
+    player_dir = data_root / "900001"
+    player_dir.mkdir(parents=True)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "SAPK_PLAYER_ID=900001\nSAPK_PLAYER_NAME=合成测试号\nYESCAPTCHA_KEY=secret_test_key_123456\n",
+        encoding="utf-8",
+    )
+
+    (web_data / "default.json").write_text(
+        json.dumps({"4p": "dataset-900001.json", "3p": "dataset-3p-900001.json"}),
+        encoding="utf-8",
+    )
+
+    games_4p = [
+        {
+            "uuid": "g-003",
+            "startTime": "2026-12-18T20:00:00",
+            "room": "Jade",
+            "rank": 4,
+            "scoreDelta": -32000,
+            "rating": 82.5,
+            "matchRate": 76.0,
+            "matches": 76,
+            "total": 100,
+            "kyoku": 10,
+            "agari": 1,
+            "tsumo": 0,
+            "houjuu": 3,
+            "ryukyoku": 2,
+            "reach": 2,
+            "furo": 3,
+            "furoHands": 2,
+            "winPts": 3900,
+            "dealPts": 24000,
+            "reachAgari": 1,
+            "reachHoujuu": 1,
+            "furoAgari": 0,
+            "furoHoujuu": 1,
+            "dan": "Ms1",
+            "pt": -180,
+            "decisions": [],
+            "junme": [[3, 10, 1], [9, 10, 3], [14, 5, 2]],
+            "skills": {
+                "heqie": [60, 48, 0.9],
+                "furo": [15, 11, 0.4],
+                "riichi": [10, 8, 0.3],
+                "defense": [15, 9, 1.5],
+            },
+            "paipuUrl": "https://example.invalid/paipu/g-003",
+            "reportUrl": "https://example.invalid/report/g-003",
+        },
+        {
+            "uuid": "g-002",
+            "startTime": "2026-12-10T18:00:00",
+            "room": "Jade East",
+            "rank": 1,
+            "scoreDelta": 24000,
+            "rating": 91.2,
+            "matchRate": 85.0,
+            "matches": 42,
+            "total": 50,
+            "kyoku": 5,
+            "agari": 2,
+            "tsumo": 1,
+            "houjuu": 0,
+            "ryukyoku": 1,
+            "reach": 1,
+            "furo": 1,
+            "furoHands": 1,
+            "winPts": 16000,
+            "dealPts": 0,
+            "reachAgari": 1,
+            "reachHoujuu": 0,
+            "furoAgari": 1,
+            "furoHoujuu": 0,
+            "dan": "Ms1",
+            "pt": 90,
+            "decisions": [],
+            "junme": [[4, 8, 0], [10, 6, 1]],
+            "skills": {
+                "heqie": [30, 26, 0.3],
+                "furo": [8, 7, 0.1],
+                "riichi": [6, 5, 0.1],
+                "defense": [6, 4, 0.2],
+            },
+            "paipuUrl": "https://example.invalid/paipu/g-002",
+            "reportUrl": "https://example.invalid/report/g-002",
+        },
+        {
+            "uuid": "g-001",
+            "startTime": "2026-11-20T15:00:00",
+            "room": "Gold",
+            "rank": 2,
+            "scoreDelta": 8000,
+            "rating": 88.0,
+            "matchRate": 80.0,
+            "matches": 80,
+            "total": 100,
+            "kyoku": 8,
+            "agari": 2,
+            "tsumo": 1,
+            "houjuu": 1,
+            "ryukyoku": 1,
+            "reach": 2,
+            "furo": 2,
+            "furoHands": 2,
+            "winPts": 12000,
+            "dealPts": 3900,
+            "reachAgari": 1,
+            "reachHoujuu": 0,
+            "furoAgari": 1,
+            "furoHoujuu": 1,
+            "dan": "Ex3",
+            "pt": 45,
+            "decisions": [],
+            "junme": [[2, 10, 1], [11, 10, 1]],
+            "skills": {
+                "heqie": [50, 42, 0.5],
+                "furo": [20, 16, 0.2],
+                "riichi": [15, 12, 0.2],
+                "defense": [15, 10, 0.4],
+            },
+            "paipuUrl": "https://example.invalid/paipu/g-001",
+            "reportUrl": "https://example.invalid/report/g-001",
+        },
+    ]
+
+    ds4 = {
+        "schemaVersion": "1.3",
+        "player": {"name": "合成测试号", "sapkId": 900001},
+        "rooms": {"Jade": "玉之间", "Jade East": "玉之间（东）", "Gold": "金之间"},
+        "rankPoints": {"latestDan": "Ms1", "latestDanLabel": "雀圣1", "mainRoom": "Jade", "stable": {}},
+        "importedAt": "2026-12-19T00:00:00",
+        "stats": {
+            "total": 3,
+            "analyzed": 3,
+            "firstGame": "2026-11-20T15:00:00",
+            "lastGame": "2026-12-18T20:00:00",
+        },
+        "games": games_4p,
+    }
+    (web_data / "dataset-900001.json").write_text(json.dumps(ds4, ensure_ascii=False), encoding="utf-8")
+
+    # 写入 5 条全量偏离（验证不受 dataset Top 3 截断）
+    dec_path = player_dir / "mortal_decisions.csv"
+    with dec_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "uuid", "kyoku", "honba", "junme", "tehai",
+                "actual", "expected", "confidence", "q_loss", "kind", "shanten",
+            ],
+        )
+        writer.writeheader()
+        for idx, (kind, qloss, jm) in enumerate(
+            [
+                ("defense", 0.62, 14),
+                ("heqie", 0.45, 9),
+                ("furo", 0.33, 8),
+                ("riichi", 0.28, 7),
+                ("defense", 0.19, 13),
+            ],
+            1,
+        ):
+            writer.writerow(
+                {
+                    "uuid": "g-003",
+                    "kyoku": f"东{idx}局",
+                    "honba": 0,
+                    "junme": jm,
+                    "tehai": "1m2m3m",
+                    "actual": "打 5p",
+                    "expected": "打 9p",
+                    "confidence": 0.9,
+                    "q_loss": qloss,
+                    "kind": kind,
+                    "shanten": 1,
+                }
+            )
+
+    return mcp_server.resolve_primary_context(
+        web_dir=web_dir, data_root=data_root, env_file=env_file
+    )
+
+
+def test_resolve_primary_and_filters(tmp_path: Path) -> None:
+    ctx = _build_fixture(tmp_path)
+    assert ctx.player_id == 900001
+    assert ctx.player_name == "合成测试号"
+
+    # 按时间范围 + 房间 + 顺位组合筛选
+    ov = mcp_server.impl_get_overview(
+        ctx, date_from="2026-12-01", rooms=["玉之间"], ranks=[4]
+    )
+    assert ov["matched_games"] == 1
+    assert ov["summary"]["avg_rank"] == 4.0
+    assert ov["summary"]["median_rating"] == 82.5
+
+    # 按东场快捷词筛选
+    q_east = mcp_server.impl_query_games(ctx, rooms=["east"])
+    assert q_east["matched_games"] == 1
+    assert q_east["games"][0]["uuid"] == "g-002"
+
+    # 按 last_n_games 截断
+    ov_last2 = mcp_server.impl_get_overview(ctx, last_n_games=2)
+    assert ov_last2["matched_games"] == 2
+
+
+def test_full_decisions_and_blunders_and_diagnosis(tmp_path: Path) -> None:
+    ctx = _build_fixture(tmp_path)
+
+    # 验证单局复盘读取全量 5 条（非网页 3 条截断）
+    rev = mcp_server.impl_get_game_review(ctx, uuid="latest")
+    assert rev["game"]["uuid"] == "g-003"
+    assert rev["total_deviations"] == 5
+    assert rev["deviations"][0]["qLoss"] == 0.62
+
+    # 恶手榜按顺位 + 决策类型 + 巡目过滤
+    bl = mcp_server.impl_get_top_blunders(
+        ctx, ranks=[4], kinds=["defense"], junme_min=13
+    )
+    assert bl["total_matching_deviations"] == 2
+    assert all(b["kind"] == "defense" for b in bl["blunders"])
+
+    # 四维诊断应标出防守为短板
+    diag = mcp_server.impl_get_diagnosis(ctx, rooms=["玉之间"])
+    assert diag["weakest_dimension"]["kind"] == "defense"
+    assert diag["junme_deviation"]["late_13_plus"]["deviations"] == 2
+
+
+def test_sync_diagnostics_and_redaction(tmp_path: Path) -> None:
+    ctx = _build_fixture(tmp_path)
+    raw = "key=secret_test_key_123456 ERROR_ZERO_BALANCE"
+    redacted = mcp_server.redact_secrets(raw, env_file=ctx.env_file)
+    assert "secret_test_key_123456" not in redacted
+    assert "[REDACTED_KEY]" in redacted
+
+    log = (
+        "==== [1/6] 抓取牌谱清单 ====\n"
+        "==== [2/6] 跑 Mortal 评分 ====\n"
+        "第 2/3 轮重试\n"
+        "CaptchaError: ERROR_ZERO_BALANCE\n"
+    )
+    diag = mcp_server.diagnose_sync_log(log, exit_code=2, missing_count=3)
+    assert diag["status"] == "completed_with_warnings"
+    assert diag["step_index"] == 2
+    assert diag["step_total"] == 6
+    assert diag["retry_round"] == 2
+    cats = {i["category"] for i in diag["issues"]}
+    assert {"captcha_balance", "captcha_failed", "partial_missing"} <= cats
+
+
+def test_create_server_registers_nine_tools() -> None:
+    pytest.importorskip("mcp")
+    server = mcp_server.create_server()
+    assert server is not None

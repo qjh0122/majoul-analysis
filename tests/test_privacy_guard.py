@@ -80,6 +80,7 @@ def test_no_private_files_tracked() -> None:
         if f in (".env", "report.html", "web/data/index.json", "web/data/default.json")
         or (f.startswith("data/") and f != "data/.gitkeep")
         or (f.startswith("web/data/dataset") and f.endswith(".json"))
+        or f.startswith("build/mcp_jobs/")
     ]
     assert not forbidden, f"发现私有文件被跟踪或暂存：{forbidden}"
 
