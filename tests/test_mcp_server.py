@@ -267,6 +267,15 @@ def test_sync_diagnostics_and_redaction(tmp_path: Path) -> None:
     cats = {i["category"] for i in diag["issues"]}
     assert {"captcha_balance", "captcha_failed", "partial_missing"} <= cats
 
+    # UUID 含 403/429 子串不应误报 rate_limit；真实 HTTP 403 才应命中
+    uuid_log = "[1/5] 260101-00000000-0000-4036-0000-000000000000 Jade 2位\n全部对局已分析完成。\n"
+    diag_clean = mcp_server.diagnose_sync_log(uuid_log, exit_code=0, missing_count=0)
+    assert "rate_limit" not in {i["category"] for i in diag_clean["issues"]}
+
+    real_403_log = "⚠ 提交后页面返回 HTTP 403，等待 2.5s 自动刷新 (1/2)\n"
+    diag_403 = mcp_server.diagnose_sync_log(real_403_log, exit_code=0, missing_count=0)
+    assert "rate_limit" in {i["category"] for i in diag_403["issues"]}
+
 
 def test_create_server_registers_nine_tools() -> None:
     pytest.importorskip("mcp")

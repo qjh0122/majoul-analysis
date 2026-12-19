@@ -26,6 +26,12 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 from selenium import webdriver
+from selenium.common.exceptions import (
+    InvalidSessionIdException,
+    NoSuchWindowException,
+    UnexpectedAlertPresentException,
+    WebDriverException,
+)
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -99,6 +105,75 @@ for (const sel of sels) {
 if (typeof window[callback] === 'function') { window[callback](); }
 """
 
+_PAGE_DIAG_JS = """
+const title = (document.title || "").trim();
+const bodyText = (document.body && document.body.innerText ? document.body.innerText : "").trim();
+const hasForm = Boolean(document.querySelector("form[name='reviewForm'], [name='log-url']"));
+const hasRating = /Rating|Matches\\/total/i.test(bodyText);
+return {
+  url: location.href || "",
+  title: title.slice(0, 160),
+  head: bodyText.slice(0, 500),
+  len: bodyText.length,
+  hasForm,
+  hasRating
+};
+"""
+
+
+def classify_page_error(diag: dict | None) -> tuple[str, bool] | None:
+    """识别浏览器是否停在 403/429/5xx/Cloudflare/验证码报错等阻塞页。
+
+    返回 ``(错误标签, 是否值得自动刷新重试)``；正常页面返回 ``None``。
+    """
+    if not diag or diag.get("hasRating"):
+        return None
+    url = (diag.get("url") or "").lower()
+    title = (diag.get("title") or "").strip()
+    head = (diag.get("head") or "").strip()
+    text = f"{title}\n{head}".lower()
+    body_len = int(diag.get("len") or 0)
+
+    if "invalid captcha" in text or "captcha verification failed" in text:
+        return ("invalid captcha", False)
+
+    if diag.get("hasForm"):
+        return None
+
+    if url.startswith("chrome-error://") or any(
+        code in text
+        for code in (
+            "err_connection",
+            "err_timed_out",
+            "err_ssl",
+            "err_empty_response",
+            "err_http2",
+            "err_network_changed",
+        )
+    ):
+        return ("浏览器网络错误", True)
+
+    if body_len < 2500:
+        if re.search(r"\b403\b|forbidden", text):
+            return ("HTTP 403", True)
+        if re.search(r"\b429\b|too many requests", text):
+            return ("HTTP 429", True)
+        if re.search(r"\b502\b|bad gateway", text):
+            return ("HTTP 502", True)
+        if re.search(r"\b503\b|service unavailable", text):
+            return ("HTTP 503", True)
+        if re.search(r"\b504\b|gateway timeout", text):
+            return ("HTTP 504", True)
+        if re.search(r"\b500\b|internal server error", text):
+            return ("HTTP 500", True)
+        if any(
+            k in text
+            for k in ("just a moment", "attention required", "checking your browser", "verify you are human")
+        ):
+            return ("Cloudflare 拦截页", True)
+
+    return None
+
 
 def validate_paipu_url(url: str) -> str:
     """只做最基本的形状校验：必须是 http(s) 且带 paipu 查询参数。
@@ -141,13 +216,50 @@ class MortalReviewer:
 
     # ── 生命周期 ────────────────────────────────────────────
 
+    def _page_diag(self) -> dict:
+        try:
+            return self.driver.execute_script(_PAGE_DIAG_JS) or {}
+        except UnexpectedAlertPresentException:
+            try:
+                self.driver.switch_to.alert.accept()
+            except Exception:  # noqa: BLE001
+                pass
+            return {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _load_form_page(self, *, retries: int = 2) -> None:
+        last_err = ""
+        for attempt in range(retries + 1):
+            self.driver.get(BASE_URL)
+            deadline = time.time() + 25
+            while time.time() < deadline:
+                if self.driver.find_elements(By.NAME, "log-url"):
+                    return
+                err = classify_page_error(self._page_diag())
+                if err:
+                    label, _ = err
+                    last_err = label
+                    if attempt < retries:
+                        print(
+                            f"  ⚠ 表单页返回 {label}，等待 2.5s 自动刷新 ({attempt + 1}/{retries})",
+                            flush=True,
+                        )
+                        time.sleep(2.5)
+                        break
+                    raise ReviewError(f"打开表单页持续返回 {label}")
+                time.sleep(0.5)
+            else:
+                last_err = "表单加载超时"
+                if attempt < retries:
+                    print(f"  ⚠ 表单页加载超时，自动刷新 ({attempt + 1}/{retries})", flush=True)
+                    time.sleep(2.0)
+        raise ReviewError(f"打开表单页失败：{last_err}")
+
     def open(self) -> None:
         if self.driver is None:
             self.driver = make_driver(self.profile, headless=self.headless, eager=False)
-        self.driver.get(BASE_URL)
-        WebDriverWait(self.driver, 30).until(
-            EC.presence_of_element_located((By.NAME, "log-url"))
-        )
+        self._load_form_page()
 
     def close(self) -> None:
         close_quietly(self.driver)
@@ -245,10 +357,7 @@ class MortalReviewer:
         if self.driver is None:
             self.open()
         else:
-            self.driver.get(BASE_URL)
-            WebDriverWait(self.driver, 30).until(
-                EC.presence_of_element_located((By.NAME, "log-url"))
-            )
+            self._load_form_page()
 
         callback = self._fill_form(paipu_url)
 
@@ -281,15 +390,67 @@ class MortalReviewer:
         self.driver.execute_script(
             "const b = document.querySelector(\"button[name='submitBtn']\"); if (b) b.click();"
         )
-        try:
-            WebDriverWait(self.driver, self.submit_timeout).until(
-                EC.url_contains("/report/")
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise ReviewError("等待结果页超时，可能是无效牌谱或站点繁忙") from exc
+        self._wait_for_report()
 
-        time.sleep(2)
+        time.sleep(1.5)
         return self.extract_result()
+
+    def _wait_for_report(self, *, max_refreshes: int = 2) -> None:
+        """等待跳转至 /report/；若中途遇到 403/5xx/Cloudflare 等错误页，自动刷新或快速失败。"""
+        deadline = time.time() + self.submit_timeout
+        refreshes = 0
+        # 提交瞬间表单还在原页，先给 1.5s 让浏览器发起导航
+        time.sleep(1.5)
+        while time.time() < deadline:
+            try:
+                cur_url = self.driver.current_url or ""
+            except UnexpectedAlertPresentException:
+                try:
+                    self.driver.switch_to.alert.accept()
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(1.0)
+                continue
+
+            diag = self._page_diag()
+            err = classify_page_error(diag)
+
+            if "/report/" in cur_url:
+                if err:
+                    label, retryable = err
+                    if retryable and refreshes < max_refreshes:
+                        refreshes += 1
+                        print(
+                            f"  ⚠ 结果页返回 {label}，等待 2.5s 自动刷新 ({refreshes}/{max_refreshes})",
+                            flush=True,
+                        )
+                        time.sleep(2.5)
+                        self.driver.refresh()
+                        continue
+                    raise ReviewError(f"结果页持续返回 {label}")
+                return
+
+            if err:
+                label, retryable = err
+                if not retryable:
+                    raise ReviewError(f"站点拒绝提交（{label}）")
+                if refreshes < max_refreshes:
+                    refreshes += 1
+                    print(
+                        f"  ⚠ 提交后页面返回 {label}，等待 2.5s 自动刷新 ({refreshes}/{max_refreshes})",
+                        flush=True,
+                    )
+                    time.sleep(2.5)
+                    self.driver.refresh()
+                    continue
+                raise ReviewError(f"提交后持续返回 {label}，刷新 {max_refreshes} 次未恢复")
+
+            if refreshes > 0 and diag.get("hasForm"):
+                raise ReviewError("自动刷新后回到表单页，交由下轮重试")
+
+            time.sleep(1.0)
+
+        raise ReviewError("等待结果页超时，可能是无效牌谱或站点繁忙")
 
     def extract_result(self) -> ReviewResult:
         """优先读结果 JSON；读不到时退回解析页面文本。"""
@@ -299,20 +460,34 @@ class MortalReviewer:
         data_param = (parse_qs(urlparse(url).query).get("data") or [""])[0]
         if data_param:
             json_url = data_param if data_param.startswith("http") else urljoin(ORIGIN, data_param)
-            try:
-                resp = self._http.get(json_url, timeout=15)
-                if resp.ok:
-                    review = (resp.json() or {}).get("review", {})
-                    if review.get("rating") is not None:
-                        result.rating = round(float(review["rating"]) * 100, 2)
-                    result.matches = review.get("total_matches")
-                    result.total = review.get("total_reviewed")
-                    if result.matches is not None and result.total:
-                        result.match_rate = round(result.matches / result.total * 100, 2)
-                    if result.rating is not None:
-                        return result
-            except (requests.RequestException, ValueError):
-                pass
+            for attempt in range(3):
+                try:
+                    resp = self._http.get(json_url, timeout=15)
+                    if resp.ok:
+                        review = (resp.json() or {}).get("review", {})
+                        if review.get("rating") is not None:
+                            result.rating = round(float(review["rating"]) * 100, 2)
+                        result.matches = review.get("total_matches")
+                        result.total = review.get("total_reviewed")
+                        if result.matches is not None and result.total:
+                            result.match_rate = round(result.matches / result.total * 100, 2)
+                        if result.rating is not None:
+                            return result
+                        break
+                    if resp.status_code in (403, 429, 500, 502, 503, 504) and attempt < 2:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    break
+                except (requests.RequestException, ValueError):
+                    if attempt < 2:
+                        try:
+                            self._http.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        self._http = requests.Session()
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    break
 
         html = self.driver.page_source
         m = re.search(r"<td>Rating</td><td>([0-9.]+)</td>", html)
@@ -396,7 +571,18 @@ def run(
                 )
             except Exception as exc:  # noqa: BLE001
                 fail += 1
-                print(f"  ✗ 失败：{str(exc)[:140]}", flush=True)
+                msg = str(exc)
+                print(f"  ✗ 失败：{msg[:140]}", flush=True)
+                # 浏览器会话崩溃/窗口被关时重置 driver，避免拖垮同 worker 后续所有对局
+                if isinstance(exc, (InvalidSessionIdException, NoSuchWindowException)) or (
+                    isinstance(exc, WebDriverException)
+                    and any(
+                        k in msg.lower()
+                        for k in ("invalid session", "not reachable", "disconnected", "target window already closed")
+                    )
+                ):
+                    print("  ⚠ 浏览器会话异常，重置浏览器供下一局继续", flush=True)
+                    reviewer.close()
             time.sleep(sleep)
     finally:
         reviewer.close()

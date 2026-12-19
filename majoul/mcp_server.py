@@ -928,7 +928,12 @@ def diagnose_sync_log(log_text: str, exit_code: int | None, missing_count: int) 
                 "suggestion": "检查本机 Chrome/Edge 是否被占用或版本不匹配。",
             }
         )
-    if "403" in log_text or "429" in log_text or "too many requests" in lower:
+    if re.search(
+        r"(?:http\s*[:/]?\s*(?:403|429)|status[_\s:=]+(?:403|429)|"
+        r"\b(?:403\s+forbidden|429\s+too\s+many|too\s+many\s+requests)\b|"
+        r"返回\s*(?:http\s*)?(?:403|429))",
+        lower,
+    ):
         issues.append(
             {
                 "category": "rate_limit",
@@ -1134,7 +1139,7 @@ def impl_start_sync(
     *,
     mode: str = "full",
     include_3p: bool = True,
-    workers: int = batch.DEFAULT_WORKERS,
+    workers: int = batch.AUTO_WORKERS,
     rounds: int = 3,
     limit: int = 0,
 ) -> dict[str, Any]:
@@ -1159,7 +1164,13 @@ def impl_start_sync(
     log_path = JOBS_DIR / f"{job_id}.log"
     meta_path = JOBS_DIR / f"{job_id}.json"
 
-    safe_workers = max(1, min(int(workers or batch.DEFAULT_WORKERS), batch.MAX_WORKERS))
+    raw_workers = batch.AUTO_WORKERS if workers is None else int(workers)
+    safe_workers = (
+        batch.AUTO_WORKERS
+        if raw_workers <= 0
+        else max(1, min(raw_workers, batch.effective_max_workers()))
+    )
+    workers_mode = "auto" if safe_workers == 0 else "manual"
     safe_rounds = max(1, min(int(rounds or 3), 5))
     safe_limit = max(0, int(limit or 0))
 
@@ -1209,6 +1220,7 @@ def impl_start_sync(
         "mode": m,
         "include_3p": bool(include_3p),
         "workers": safe_workers,
+        "workers_mode": workers_mode,
         "rounds": safe_rounds,
         "limit": safe_limit,
         "started_at": datetime.now().isoformat(timespec="seconds"),
@@ -1233,6 +1245,7 @@ def impl_start_sync(
         "job_id": job_id,
         "mode": m,
         "workers": safe_workers,
+        "workers_mode": workers_mode,
         "baseline": {"paipu_4p": base_paipu, "scored_4p": base_done},
         "message": "同步任务已在后台启动，请使用 get_sync_status 查询实时进度。",
     }
@@ -1533,12 +1546,13 @@ def create_server() -> Any:
             "后台异步启动当前主号的数据更新任务，立即返回 job_id（含单任务互斥锁防重复扣费）。"
             "mode 可选：'full'（增量抓取+评分+回填+报表+对账）、'crawl_only'（只抓牌谱不花钱）、"
             "'score_only'（只补跑未评分局）、'rebuild_only'（0 费用重算统计与报表）。"
+            "workers=0（默认）按待评局数自动动态分档（1局→1, 2-8局→2, 9+局→3，默认自动上限3）；传正整数可手动指定（上限4）。"
         )
     )
     def start_sync(
         mode: str = "full",
         include_3p: bool = True,
-        workers: int = 2,
+        workers: int = 0,
         rounds: int = 3,
         limit: int = 0,
     ) -> str:
@@ -1580,7 +1594,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--job-id", default="", help=argparse.SUPPRESS)
     ap.add_argument("--mode", default="full", help=argparse.SUPPRESS)
     ap.add_argument("--with-3p", action="store_true", help=argparse.SUPPRESS)
-    ap.add_argument("--workers", type=int, default=batch.DEFAULT_WORKERS, help=argparse.SUPPRESS)
+    ap.add_argument("--workers", type=int, default=batch.AUTO_WORKERS, help=argparse.SUPPRESS)
     ap.add_argument("--rounds", type=int, default=3, help=argparse.SUPPRESS)
     ap.add_argument("--limit", type=int, default=0, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)

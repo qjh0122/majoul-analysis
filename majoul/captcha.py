@@ -38,16 +38,33 @@ class YesCaptcha:
         self.poll = poll
         self.session = requests.Session()
 
-    def _post(self, endpoint: str, payload: dict) -> dict:
+    def _post(self, endpoint: str, payload: dict, *, retries: int = 2) -> dict:
         payload = {"clientKey": self.client_key, **payload}
-        try:
-            resp = self.session.post(f"{API_BASE}/{endpoint}", json=payload, timeout=30)
-            resp.raise_for_status()
-            data = resp.json()
-        except requests.RequestException as exc:
-            raise CaptchaError(f"请求 {endpoint} 失败：{exc}") from exc
-        except ValueError as exc:
-            raise CaptchaError(f"{endpoint} 返回的不是 JSON") from exc
+        last_exc: Exception | None = None
+        data = None
+        for attempt in range(retries + 1):
+            try:
+                resp = self.session.post(f"{API_BASE}/{endpoint}", json=payload, timeout=30)
+                resp.raise_for_status()
+                data = resp.json()
+                break
+            except requests.RequestException as exc:
+                last_exc = exc
+                if attempt < retries:
+                    # 遇到 SSL/连接池断连时重置 session，避免复用已坏的长连接
+                    try:
+                        self.session.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self.session = requests.Session()
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise CaptchaError(f"请求 {endpoint} 失败：{exc}") from exc
+            except ValueError as exc:
+                raise CaptchaError(f"{endpoint} 返回的不是 JSON") from exc
+
+        if data is None:
+            raise CaptchaError(f"请求 {endpoint} 失败：{last_exc}")
 
         if data.get("errorId"):
             raise CaptchaError(

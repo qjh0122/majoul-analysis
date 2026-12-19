@@ -105,3 +105,63 @@ def test_merge_of_empty_dir_does_not_create_file(tmp_path):
     # 完全没跑过时不要凭空写一个只有表头的文件，下游会以为「跑过但全失败」
     assert batch.merge(tmp_path) == 0
     assert not (tmp_path / "mortal_results.csv").exists() or batch.done_uuids(tmp_path) == set()
+
+
+@pytest.mark.parametrize(
+    ("todo_count", "expected"),
+    [
+        (0, 1),
+        (1, 1),
+        (2, 2),
+        (8, 2),
+        (9, 3),
+        (15, 3),
+        (17, 3),
+        (45, 3),
+    ],
+)
+def test_resolve_workers_auto_tiers_default_cap(monkeypatch, todo_count, expected):
+    monkeypatch.delenv("MAJOUL_MAX_WORKERS", raising=False)
+    assert batch.resolve_workers(todo_count, batch.AUTO_WORKERS) == expected
+
+
+def test_resolve_workers_env_cap_and_manual_override(monkeypatch):
+    monkeypatch.delenv("MAJOUL_MAX_WORKERS", raising=False)
+    assert batch.resolve_workers(20, 4) == 4
+    monkeypatch.setenv("MAJOUL_MAX_WORKERS", "5")
+    assert batch.resolve_workers(45, batch.AUTO_WORKERS) == 5
+    assert batch.resolve_workers(45, 2) == 2
+    assert batch.resolve_workers(2, 4) == 2
+
+    monkeypatch.setenv("MAJOUL_MAX_WORKERS", "99")
+    assert batch.effective_max_workers() == batch.HARD_MAX_WORKERS
+
+
+def test_launch_uses_auto_workers_and_stagger(tmp_path, monkeypatch):
+    monkeypatch.delenv("MAJOUL_MAX_WORKERS", raising=False)
+    sleeps = []
+    launched = []
+
+    class _FakeProc:
+        pid = 12345
+
+        def poll(self):
+            return 0
+
+    def fake_sleep(sec):
+        sleeps.append(sec)
+
+    def fake_popen(cmd, cwd=None):
+        launched.append(cmd)
+        return _FakeProc()
+
+    monkeypatch.setattr(batch.time, "sleep", fake_sleep)
+    monkeypatch.setattr(batch.subprocess, "Popen", fake_popen)
+
+    todo = [_row(f"u{i}") for i in range(17)]
+    procs = batch._launch(todo, tmp_path, batch.AUTO_WORKERS, stagger=1.5)
+
+    assert len(procs) == 3
+    assert len(launched) == 3
+    assert sleeps == [1.5, 1.5]
+    assert sum(len(chunk) for _, chunk, _ in procs) == 17

@@ -158,7 +158,8 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
             buf_skills.clear()
 
     try:
-        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        eff_workers = batch.resolve_workers(len(todo), workers)
+        with ThreadPoolExecutor(max_workers=eff_workers) as pool:
             for n, (uid, st, dc) in enumerate(pool.map(work, todo), 1):
                 if st:
                     buf_stats.append(st)
@@ -193,7 +194,7 @@ def run(
     do_report: bool = True,
     auto_modes: bool = False,
     with_3p: bool = False,
-    workers: int = batch.DEFAULT_WORKERS,
+    workers: int = batch.AUTO_WORKERS,
     rounds: int = 3,
     limit: int = 0,
     strict: bool = False,
@@ -300,7 +301,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--with-3p", action="store_true", help="同步探测并更新同一账号的三麻数据与索引")
     ap.add_argument("--no-crawl", action="store_true", help="跳过抓取，只补评分与产物")
     ap.add_argument("--no-report", action="store_true", help="不打包 report.html")
-    ap.add_argument("--workers", type=int, default=batch.DEFAULT_WORKERS, help=f"并发进程数（上限 {batch.MAX_WORKERS}）")
+    ap.add_argument(
+        "--workers",
+        type=int,
+        default=batch.AUTO_WORKERS,
+        help=f"并发进程数，0 为按待跑局数自动分档（默认 0，上限 {batch.MAX_WORKERS}）",
+    )
     ap.add_argument("--rounds", type=int, default=3, help="评分重试轮数")
     ap.add_argument("--limit", type=int, default=0, help="本次最多评多少局，0 为全部")
     ap.add_argument("--strict", action="store_true", help="仍有缺分时以退出码 2 结束（供自动化判断）")

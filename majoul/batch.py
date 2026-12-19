@@ -22,8 +22,53 @@ from pathlib import Path
 from .config import ROOT, Settings
 from .review import FIELDS
 
+AUTO_WORKERS = 0
+AUTO_MAX_WORKERS = 3
 DEFAULT_WORKERS = 2
 MAX_WORKERS = 4
+HARD_MAX_WORKERS = 5
+STAGGER_SECONDS = 2.0
+
+
+def effective_max_workers(*, auto: bool = False) -> int:
+    """读取可选环境变量 MAJOUL_MAX_WORKERS（1..5）；未配置时自动上限 3，手动上限 4。"""
+    raw = (os.environ.get("MAJOUL_MAX_WORKERS") or "").strip()
+    if raw:
+        try:
+            return max(1, min(int(raw), HARD_MAX_WORKERS))
+        except ValueError:
+            pass
+    return AUTO_MAX_WORKERS if auto else MAX_WORKERS
+
+
+def resolve_workers(
+    todo_count: int,
+    workers: int = AUTO_WORKERS,
+    *,
+    max_workers: int | None = None,
+) -> int:
+    """按待处理局数动态分档（workers <= 0）或应用手动指定并发数（workers > 0）。"""
+    is_auto = workers <= 0
+    cap = (
+        max(1, min(int(max_workers), HARD_MAX_WORKERS))
+        if max_workers is not None
+        else effective_max_workers(auto=is_auto)
+    )
+    if todo_count <= 0:
+        return 1
+    if not is_auto:
+        return max(1, min(int(workers), cap, todo_count))
+    if todo_count <= 1:
+        chosen = 1
+    elif todo_count <= 8:
+        chosen = 2
+    elif todo_count <= 15:
+        chosen = 3
+    elif todo_count <= 40:
+        chosen = 4
+    else:
+        chosen = 5
+    return max(1, min(chosen, cap, todo_count))
 
 
 def read_rows(path: Path) -> list[dict]:
@@ -85,14 +130,24 @@ def merge(data_dir: Path) -> int:
     return len(merged)
 
 
-def _launch(todo: list[dict], data_dir: Path, workers: int) -> list[tuple[int, list[dict], subprocess.Popen]]:
-    """切成 N 份（轮转分配，让各 worker 的时间分布相近），各起一个进程。"""
-    n = max(1, min(workers, len(todo)))
+def _launch(
+    todo: list[dict],
+    data_dir: Path,
+    workers: int,
+    *,
+    stagger: float = STAGGER_SECONDS,
+) -> list[tuple[int, list[dict], subprocess.Popen]]:
+    """切成 N 份（轮转分配，让各 worker 的时间分布相近），错峰启动各自进程。"""
+    n = resolve_workers(len(todo), workers)
+    mode_label = "自动分档" if workers <= 0 else "手动指定"
     chunks = [todo[i::n] for i in range(n)]
-    print(f"  本轮 {len(todo)} 局，分给 {n} 个进程", flush=True)
+    stagger_note = f"，错峰 {stagger:.1f}s" if n > 1 and stagger > 0 else ""
+    print(f"  本轮 {len(todo)} 局，分给 {n} 个进程（{mode_label}{stagger_note}）", flush=True)
 
     procs = []
     for i, chunk in enumerate(chunks):
+        if i > 0 and stagger > 0:
+            time.sleep(stagger)
         todo_path = data_dir / f"_todo_{i}.csv"
         with todo_path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(chunk[0].keys()))
@@ -166,6 +221,7 @@ def _rounds(
     rounds: int,
     limit: int,
     gap: float,
+    stagger: float = STAGGER_SECONDS,
 ) -> int:
     data_dir = settings.data_dir
     done0 = done_uuids(data_dir)
@@ -191,7 +247,7 @@ def _rounds(
             print("\n全部对局已分析完成")
             return 0
 
-        procs = _launch(todo, data_dir, workers)
+        procs = _launch(todo, data_dir, workers, stagger=stagger)
         _watch(procs, {r["uuid"] for r in todo}, data_dir)
 
         merge(data_dir)
@@ -217,10 +273,11 @@ def _rounds(
 def run(
     settings: Settings,
     *,
-    workers: int = DEFAULT_WORKERS,
+    workers: int = AUTO_WORKERS,
     rounds: int = 3,
     limit: int = 0,
     gap: float = 10.0,
+    stagger: float = STAGGER_SECONDS,
 ) -> int:
     data_dir = settings.data_dir
     paipu = read_rows(data_dir / "paipu_list.csv")
@@ -229,10 +286,19 @@ def run(
     if settings.captcha_key == "":
         print("⚠ 未配置 YESCAPTCHA_KEY，worker 会直接失败。先填 .env 或加 --manual。", flush=True)
 
-    workers = max(1, min(workers, MAX_WORKERS))
+    cap = effective_max_workers()
+    eff_workers = AUTO_WORKERS if workers <= 0 else max(1, min(workers, cap))
 
     try:
-        return _rounds(settings, paipu, workers=workers, rounds=rounds, limit=limit, gap=gap)
+        return _rounds(
+            settings,
+            paipu,
+            workers=eff_workers,
+            rounds=rounds,
+            limit=limit,
+            gap=gap,
+            stagger=stagger,
+        )
     finally:
         # 正常结束、达到轮数上限、Ctrl-C —— 三种路径都必须把分片合回主表。
         # 分片只是临时产物：留着它会让 dataset 同时读「主表 + 分片」两个来源，
@@ -243,7 +309,12 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m majoul batch", description="并发跑谱 + 自动重试")
-    ap.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help=f"并发进程数（上限 {MAX_WORKERS}）")
+    ap.add_argument(
+        "--workers",
+        type=int,
+        default=AUTO_WORKERS,
+        help=f"并发进程数，0 为按待跑局数自动分档（默认 0，自动上限 {AUTO_MAX_WORKERS}，手动上限 {MAX_WORKERS}，可用 MAJOUL_MAX_WORKERS 调至 {HARD_MAX_WORKERS}）",
+    )
     ap.add_argument("--rounds", type=int, default=3, help="自动重试轮数")
     ap.add_argument("--limit", type=int, default=0, help="本轮最多跑多少局，0 为全部")
     ap.add_argument("--gap", type=float, default=10.0, help="轮次间隔秒数")

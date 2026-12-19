@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import csv
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -18,6 +20,10 @@ from majoul.config import DATA_ROOT, ENV_FILE, ROOT, WEB_DIR, read_dotenv
 SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".pdf"}
 SKIP_PREFIXES = ("web/vendor/",)
 IGNORE_NAMES = {"sample", "示例玩家"}
+_PAIPU_UUID_RE = re.compile(
+    r"\b\d{6}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+    re.IGNORECASE,
+)
 
 
 def _mask(token: str) -> str:
@@ -57,6 +63,26 @@ def _local_secrets() -> set[str]:
 
     # 过滤掉过短的纯 ASCII 词，避免误伤正常代码标识符
     return {t for t in tokens if len(t) >= 4 or any(ord(ch) > 127 for ch in t)}
+
+
+def _local_paipu_uuids() -> set[str]:
+    """从本地私有账号目录收集真实牌谱 UUID（跳过 data/sample/）。"""
+    uuids: set[str] = set()
+    if not DATA_ROOT.exists():
+        return uuids
+    for child in DATA_ROOT.iterdir():
+        if not (child.is_dir() and child.name.isdigit() and len(child.name) >= 5):
+            continue
+        for csv_path in child.glob("paipu_list*.csv"):
+            try:
+                with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+                    for row in csv.DictReader(handle):
+                        uid = (row.get("uuid") or "").strip().lower()
+                        if uid:
+                            uuids.add(uid)
+            except OSError:
+                continue
+    return uuids
 
 
 def _candidate_files() -> list[str]:
@@ -131,3 +157,27 @@ def test_no_local_secrets_in_commit_messages() -> None:
             if secret in body:
                 hits.append(f"commit {sha} 提交消息命中敏感标识 {_mask(secret)}")
     assert not hits, "检测到提交消息含个人隐私/密钥残留：\n" + "\n".join(hits[:20])
+
+
+def test_no_local_paipu_uuids_in_tracked_files() -> None:
+    """已跟踪与待提交文件中不能出现本地私有账号的真实牌谱 UUID。"""
+    real_uuids = _local_paipu_uuids()
+    if not real_uuids:
+        pytest.skip("本地无私有牌谱清单，跳过牌谱 UUID 扫描")
+
+    hits: list[str] = []
+    for rel in _candidate_files():
+        if rel.startswith(SKIP_PREFIXES):
+            continue
+        path = ROOT / rel
+        if not path.is_file() or path.suffix.lower() in SKIP_SUFFIXES:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for match in _PAIPU_UUID_RE.findall(line):
+                if match.lower() in real_uuids:
+                    hits.append(f"{rel}:{lineno} 命中真实牌谱 UUID {_mask(match)}")
+    assert not hits, "检测到真实牌谱 UUID 残留，禁止提交：\n" + "\n".join(hits[:20])
