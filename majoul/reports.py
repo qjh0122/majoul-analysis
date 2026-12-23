@@ -480,6 +480,21 @@ def append_rows(path: Path, rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
+def _write_merged(path: Path, existing: list[dict], fresh: list[dict]) -> None:
+    """按 uuid 合并写回：新取回的 uuid 覆盖旧行，404 过期未取回的旧行完整保留。"""
+    if not fresh:
+        return
+    fresh_ids = {r["uuid"] for r in fresh if r.get("uuid")}
+    merged = [r for r in existing if r.get("uuid") not in fresh_ids] + fresh
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FIELDS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(merged)
+    os.replace(tmp, path)
+
+
 def run(data_dir: Path, *, workers: int = 4, limit: int = 0, verify: bool = True, refresh: bool = False) -> int:
     results = read_csv(data_dir / "mortal_results.csv")
     if not results:
@@ -488,13 +503,12 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, verify: bool = True
     out = data_dir / "mortal_stats.csv"
     existing = read_csv(out)
     done = done_uuids(out)
-    # schema 变了就整表重写，否则旧行没有新列，混在一起读出来是空字符串。
-    # --refresh 用于「表头没变但口径改了」的情况：比如巡目从四家 tsumo 改成
-    # 只数本人，靠表头检测不到，只能显式全量重取。
+    merging = False
     if existing and (not done or refresh):
-        out.unlink()
+        # 不再预删旧表：mjai 静态 JSON 约 15 天后会过期 404，仅覆盖本次成功重取的 uuid，保留过期历史行
+        merging = True
         done = set()
-        print("全量重取并重写统计表", flush=True)
+        print("安全重取模式：仅覆盖成功取回的对局，404 过期历史行将保留", flush=True)
     todo = [r for r in results if r["uuid"] not in done and report_json_url(r.get("report_url"))]
     if limit:
         todo = todo[:limit]
@@ -512,6 +526,7 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, verify: bool = True
 
     started = time.time()
     fetched: list[dict] = []
+    all_fetched: list[dict] = []
     ok = mismatch = checked = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for n, row in enumerate(pool.map(work, todo), 1):
@@ -519,6 +534,7 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, verify: bool = True
                 print(f"  [{n}/{len(todo)}] 取回失败", flush=True)
                 continue
             fetched.append(row)
+            all_fetched.append(row)
             ok += 1
 
             # 顺手核对座位与结构：顺位必须完全一致（不一致说明 player_id 认错了人），
@@ -536,13 +552,16 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, verify: bool = True
                         flush=True,
                     )
 
-            if n % 50 == 0:
+            if not merging and n % 50 == 0:
                 append_rows(out, fetched)
                 fetched = []
                 rate = n / max(1e-9, time.time() - started) * 60
                 print(f"  [{n}/{len(todo)}] {rate:.0f} 局/分", flush=True)
 
-    append_rows(out, fetched)
+    if merging:
+        _write_merged(out, existing, all_fetched)
+    else:
+        append_rows(out, fetched)
     elapsed = (time.time() - started) / 60
     total = len(done_uuids(out))
     print(f"\n完成：成功 {ok}/{len(todo)} 局，累计 {total} 局，用时 {elapsed:.1f} 分 → {out}", flush=True)

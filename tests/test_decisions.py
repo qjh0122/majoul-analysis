@@ -318,3 +318,25 @@ def test_derive_extracts_kyoku_context_dora_wind_rank_score_and_opp_riichi():
     # 第 2 巡：杠宝牌 5p 已翻出，actor 0 与 actor 3 两家已立直
     assert devs[1]["dora"] == "9m 5p"
     assert devs[1]["opp_riichi"] == 2
+
+
+def test_write_merged_preserves_expired_rows_and_noop_when_empty(tmp_path):
+    """refresh 安全合并：成功重取的 uuid 覆盖旧行，404 未取回的旧行保留；fresh 为空时不改原文件。"""
+    p = tmp_path / "mortal_decisions.csv"
+    old_a = {f: "" for f in decisions.FIELDS} | {"uuid": "u-expired", "kyoku": "0", "junme": "3", "actual": "打 1m"}
+    old_b = {f: "" for f in decisions.FIELDS} | {"uuid": "u-live", "kyoku": "1", "junme": "5", "actual": "打 2p"}
+    decisions.append_rows(p, decisions.FIELDS, [old_a, old_b])
+    before_bytes = p.read_bytes()
+
+    # fresh 为空时必须原样不动
+    decisions._write_merged(p, decisions.FIELDS, [old_a, old_b], [])
+    assert p.read_bytes() == before_bytes
+
+    # 仅 u-live 重取成功，u-expired 模拟 404 未取回 → 两者都保留且 u-live 更新为新行
+    new_b = {f: "" for f in decisions.FIELDS} | {"uuid": "u-live", "kyoku": "1", "junme": "5", "actual": "打 3p", "dora": "9m"}
+    decisions._write_merged(p, decisions.FIELDS, [old_a, old_b], [new_b])
+    rows = {r["uuid"]: r for r in decisions.read_csv(p)}
+    assert set(rows) == {"u-expired", "u-live"}
+    assert rows["u-expired"]["actual"] == "打 1m"
+    assert rows["u-live"]["actual"] == "打 3p"
+    assert rows["u-live"]["dora"] == "9m"

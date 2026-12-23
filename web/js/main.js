@@ -515,7 +515,8 @@ export function initFilters() {
       return;
     }
     if (e.target.closest("[data-quiz-next]")) {
-      state.quizIdx += 1;
+      const removed = state.quizOnlyWrong && state.quizKey && !loadQuizStore().wrong[state.quizKey];
+      if (!removed) state.quizIdx += 1;
       state.quizPick = null;
       state.quizKey = null;
       renderDecisions(applyFilters());

@@ -494,3 +494,22 @@ def test_reports_upgrade_header_preserves_old_rows(tmp_path):
     loaded = reports.read_csv(p)
     assert len(loaded) == 1 and loaded[0]["uuid"] == "u-old"
     assert "oya_kyokus" in loaded[0]
+
+
+def test_reports_write_merged_preserves_404_and_overwrites_live(tmp_path):
+    """reports._write_merged：404 过期局保留旧行，重取成功局覆写新列，空更新不动原文件。"""
+    p = tmp_path / "mortal_stats.csv"
+    old_a = {f: "0" for f in reports.FIELDS} | {"uuid": "u-404", "kyokus": "8"}
+    old_b = {f: "0" for f in reports.FIELDS} | {"uuid": "u-ok", "kyokus": "10", "oya_kyokus": ""}
+    reports.append_rows(p, [old_a, old_b])
+    before_bytes = p.read_bytes()
+
+    reports._write_merged(p, [old_a, old_b], [])
+    assert p.read_bytes() == before_bytes
+
+    new_b = {f: "0" for f in reports.FIELDS} | {"uuid": "u-ok", "kyokus": "10", "oya_kyokus": "3"}
+    reports._write_merged(p, [old_a, old_b], [new_b])
+    rows = {r["uuid"]: r for r in reports.read_csv(p)}
+    assert set(rows) == {"u-404", "u-ok"}
+    assert rows["u-404"]["kyokus"] == "8"
+    assert rows["u-ok"]["oya_kyokus"] == "3"

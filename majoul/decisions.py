@@ -318,6 +318,21 @@ def done_uuids(path: Path) -> set[str]:
         return {row["uuid"] for row in reader if row.get("uuid")}
 
 
+def _write_merged(path: Path, fields: list[str], existing: list[dict], fresh: list[dict]) -> None:
+    """按 uuid 合并写回：新取回的 uuid 覆盖旧行，404 过期未取回的旧行完整保留。"""
+    if not fresh:
+        return
+    fresh_ids = {r["uuid"] for r in fresh if r.get("uuid")}
+    merged = [r for r in existing if r.get("uuid") not in fresh_ids] + fresh
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(merged)
+    os.replace(tmp, path)
+
+
 def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = False) -> int:
     results = read_csv(data_dir / "mortal_results.csv")
     if not results:
@@ -327,14 +342,15 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = Fal
     out_junme = data_dir / "mortal_junme.csv"
     out_skills = data_dir / "mortal_skills.csv"
     existing = read_csv(out)
+    existing_junme = read_csv(out_junme)
+    existing_skills = read_csv(out_skills)
     done = done_uuids(out)
+    merging = False
     if refresh or (existing and not done) or (done and not out_skills.exists()):
-        # 口径或 schema 变了必须重取，否则旧行永远留在表里
-        out.unlink(missing_ok=True)
-        out_junme.unlink(missing_ok=True)
-        out_skills.unlink(missing_ok=True)
+        # 不再预删旧表：mjai 静态 JSON 约 15 天后会过期 404，仅覆盖本次成功重取的 uuid，保留过期历史行
+        merging = bool(existing)
         done = set()
-        print("已清空旧的逐手表，全量重取", flush=True)
+        print("安全重取模式：仅覆盖成功取回的对局，404 过期历史行将保留", flush=True)
 
     todo = [r for r in results if r["uuid"] not in done and report_json_url(r.get("report_url"))]
     if limit:
@@ -385,9 +401,14 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = Fal
                 print(f"  [{n}/{len(todo)}] {rate:.0f} 局/分", flush=True)
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    append_rows(out, FIELDS, rows)
-    append_rows(out_junme, JUNME_FIELDS, junme_rows)
-    append_rows(out_skills, SKILL_FIELDS, skill_rows)
+    if merging:
+        _write_merged(out, FIELDS, existing, rows)
+        _write_merged(out_junme, JUNME_FIELDS, existing_junme, junme_rows)
+        _write_merged(out_skills, SKILL_FIELDS, existing_skills, skill_rows)
+    else:
+        append_rows(out, FIELDS, rows)
+        append_rows(out_junme, JUNME_FIELDS, junme_rows)
+        append_rows(out_skills, SKILL_FIELDS, skill_rows)
 
     print(
         f"\n完成：成功 {ok}/{len(todo)} 局，写入 {len(rows)} 条偏离、"
