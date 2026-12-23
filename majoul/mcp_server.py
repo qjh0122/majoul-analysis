@@ -297,6 +297,11 @@ def _read_full_decisions(data_dir: Path) -> dict[str, list[dict[str, Any]]]:
                     "qLoss": dataset.to_float(row.get("q_loss")),
                     "confidence": dataset.to_float(row.get("confidence")),
                     "shanten": dataset.to_int(row.get("shanten")),
+                    "dora": (row.get("dora") or "").strip(),
+                    "jikaze": (row.get("jikaze") or "").strip(),
+                    "kyokuRank": dataset.to_int(row.get("kyoku_rank")),
+                    "kyokuScore": dataset.to_int(row.get("kyoku_score")),
+                    "oppRiichi": dataset.to_int(row.get("opp_riichi")) or 0,
                 }
             )
     return by_uuid
@@ -1462,6 +1467,20 @@ def impl_get_game_review(
         ]
         if sk_parts:
             card_lines.append("四维: " + " | ".join(sk_parts))
+    _WIND_CN = {"E": "东·亲", "S": "南", "W": "西", "N": "北"}
+
+    def _ctx_snippet(d: dict[str, Any]) -> str:
+        parts: list[str] = []
+        if d.get("jikaze"):
+            parts.append(_WIND_CN.get(d["jikaze"], d["jikaze"]))
+        if d.get("kyokuRank") is not None and d.get("kyokuScore") is not None:
+            parts.append(f"{d['kyokuRank']}位 {int(d['kyokuScore']):,}")
+        if d.get("dora"):
+            parts.append(f"宝牌指示 {d['dora']}")
+        if d.get("oppRiichi"):
+            parts.append(f"{d['oppRiichi']}家立直")
+        return f" ({' · '.join(parts)})" if parts else ""
+
     shown_n = min(10, capped, len(filtered_devs))
     for idx, d in enumerate(filtered_devs[:shown_n], 1):
         ql = _fmt_num(d.get("qLoss"), ".3f")
@@ -1469,7 +1488,7 @@ def impl_get_game_review(
         loc_txt = f"{kyoku_txt} {d.get('junme', '?')}巡" if kyoku_txt else f"{d.get('junme', '?')}巡"
         card_lines.append(
             f"  {idx}. [{d.get('kindLabel') or SKILL_LABELS.get(d.get('kind', ''), '何切')}] "
-            f"{loc_txt} | 实战 {d.get('actual', '')} → 推荐 {d.get('expected', '')} (Q损 {ql})"
+            f"{loc_txt}{_ctx_snippet(d)} | 实战 {d.get('actual', '')} → 推荐 {d.get('expected', '')} (Q损 {ql})"
         )
     omitted = len(filtered_devs) - shown_n
     if omitted > 0:
@@ -1609,14 +1628,25 @@ def impl_get_top_blunders(
     list_lines = [
         f"【全局恶手榜】{scope_txt} | 命中 {len(pool)} 手（累计 Q 损 {_fmt_num(distribution['total_q_loss'], '.3f')}）| 展示 Top {min(len(pool), capped)}"
     ]
+    _WIND_CN = {"E": "东·亲", "S": "南", "W": "西", "N": "北"}
     for idx, d in enumerate(pool[:capped], 1):
         t_s = (d.get("startTime") or "")[:10]
         ql_s = _fmt_num(d.get("qLoss"), ".3f")
         kyoku_txt = _format_kyoku(d.get("kyoku"), d.get("honba"))
         loc_txt = f"{kyoku_txt} {d.get('junme', '?')}巡" if kyoku_txt else f"{d.get('junme', '?')}巡"
+        ctx_parts: list[str] = []
+        if d.get("jikaze"):
+            ctx_parts.append(_WIND_CN.get(d["jikaze"], d["jikaze"]))
+        if d.get("kyokuRank") is not None and d.get("kyokuScore") is not None:
+            ctx_parts.append(f"{d['kyokuRank']}位 {int(d['kyokuScore']):,}")
+        if d.get("dora"):
+            ctx_parts.append(f"宝指 {d['dora']}")
+        if d.get("oppRiichi"):
+            ctx_parts.append(f"{d['oppRiichi']}家立直")
+        ctx_s = f" [{ ' · '.join(ctx_parts) }]" if ctx_parts else ""
         list_lines.append(
             f"{idx}. [{d['kindLabel']}] {t_s} {d.get('roomLabel', '')} {d.get('rank')}位 | "
-            f"{loc_txt} | 实战 {d.get('actual', '')} → 推荐 {d.get('expected', '')} (Q损 {ql_s})"
+            f"{loc_txt}{ctx_s} | 实战 {d.get('actual', '')} → 推荐 {d.get('expected', '')} (Q损 {ql_s})"
         )
 
     meta = _build_meta(

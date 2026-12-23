@@ -5,8 +5,8 @@
  */
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeSegments, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
-import { renderEffTrend, renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderThreeRankChart, renderTrend } from "./charts.js";
-import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderTable, renderThree, renderThreeRank, threeRoomOf } from "./views.js";
+import { renderEffTrend, renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderSkillTrend, renderThreeRankChart, renderTrend } from "./charts.js";
+import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderStyleStrip, renderTable, renderThree, renderThreeRank, threeRoomOf } from "./views.js";
 
 // 三麻的逐局反推与牌谱屋聚合会差几百分（个别局的顺位/点数读取有偏差，逐局累积），
 // 后端生成数据集时按房间把残差摊到末段各局，使末点精确等于聚合值。前端按筛选
@@ -87,6 +87,7 @@ export function renderAll() {
 
   renderKpis(rows);
   if (state.view === "overview") {
+    renderStyleStrip(rows);
     renderStats(rows);
     renderRecent(rows);
     renderBaseline(rows);
@@ -120,6 +121,7 @@ export function renderAll() {
     renderJunmeChart(rows);
     renderDivergence(rows);
     renderSkillProfile(rows);
+    if (state.skillTab === "trend") renderSkillTrend(rows);
     renderSeatStats(rows);
   }
 }
@@ -487,6 +489,34 @@ export function initFilters() {
     state.reviewExpanded = !state.reviewExpanded;
     renderDecisions(applyFilters());
   });
+
+  on("skillTabs", "click", (e) => {
+    const btn = e.target.closest("[data-stab]");
+    if (!btn) return;
+    state.skillTab = btn.dataset.stab;
+    const rows = applyFilters();
+    renderSkillProfile(rows);
+    if (state.skillTab === "trend") {
+      renderSkillTrend(rows);
+      refreshCharts();
+    }
+  });
+
+  // 四维画像卡片 & 总览短板按钮：一键直达复盘页全局恶手榜对应分类
+  ["skillStats", "styleStrip"].forEach((id) =>
+    on(id, "click", (e) => {
+      if (e.target.closest(".tip-mark")) return;
+      const hit = e.target.closest("[data-skill-jump]");
+      if (!hit) return;
+      state.reviewMode = "global";
+      state.reviewKind = hit.dataset.skillJump || "all";
+      state.reviewExpanded = false;
+      switchView("review");
+      renderAll();
+      refreshCharts();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    })
+  );
 
   const drawer = document.getElementById("drawer");
   const closeDrawer = () => {

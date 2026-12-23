@@ -647,12 +647,58 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 .dec-meta { font-size: 11px; color: var(--text-3); margin-top: 3px; }
+.dec-ctx {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  margin-top: 5px; font-size: 11px; color: var(--text-2);
+}
+.dec-ctx .ctx-sep { color: var(--border-strong); }
+.dec-ctx .ctx-wind { font-weight: 600; color: var(--text-2); }
+.dec-ctx .ctx-wind.is-oya { color: var(--accent); }
+.dec-ctx .ctx-dora { display: inline-flex; align-items: center; gap: 3px; }
+.dec-ctx .ctx-riichi {
+  color: var(--red); font-weight: 600; background: var(--red-soft);
+  padding: 0 5px; border-radius: 4px;
+}
+.tile.tile-sm { min-width: 20px; height: 22px; font-size: 10.5px; padding: 0 2px; }
 .review-more {
   width: 100%; padding: 8px 12px; border-radius: var(--radius);
   border: 1px dashed var(--border-strong); background: var(--surface, #fff);
   color: var(--accent); font-size: 12px; font-family: inherit; cursor: pointer;
 }
 .review-more:hover { background: var(--surface-2, #f5f4ef); }
+
+/* ---------- 总览牌风与短板摘要条 ---------- */
+.style-strip {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 12px; padding: 9px 13px; margin-bottom: 14px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow); font-size: 12px;
+}
+.style-strip[hidden] { display: none; }
+.style-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.style-label { font-size: 11px; color: var(--text-3); margin-right: 2px; }
+.style-tag {
+  font-size: 11.5px; padding: 2px 8px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border);
+  cursor: help;
+}
+.style-tag.is-good { background: var(--green-soft); color: var(--green); border-color: transparent; }
+.style-tag.is-warn { background: var(--red-soft); color: var(--red); border-color: transparent; }
+.style-weak {
+  appearance: none; border: 1px solid rgba(179, 55, 47, .28); background: var(--red-soft);
+  color: var(--red); font: inherit; font-size: 11.5px; padding: 3px 9px;
+  border-radius: 999px; cursor: pointer;
+}
+.style-weak:hover { filter: brightness(0.96); }
+
+/* ---------- 四维画像可点击直达恶手榜 ---------- */
+.skill-item {
+  cursor: pointer; border-radius: 6px; padding: 6px 9px 6px 10px;
+  transition: background .15s ease;
+}
+.skill-item:hover { background: var(--surface-2); }
+.skill-item .skill-go { color: var(--accent); font-style: normal; }
+#skillStats[hidden], #skillTrendWrap[hidden] { display: none; }
 .tile-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin: 6px 0; }
 .tile {
   position: relative; display: inline-flex; align-items: center; justify-content: center;

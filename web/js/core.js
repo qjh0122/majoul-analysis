@@ -31,6 +31,7 @@ export const state = {
   reviewMode: "global", // global（全局恶手榜） / game（按对局）
   reviewKind: "all",    // all / heqie / furo / riichi / defense
   reviewExpanded: false, // 全局恶手榜默认展示前 10 条，点按钮展开至 Top 30
+  skillTab: "profile",  // profile（四维画像） / trend（50 局滑动一致率走势）
 };
 
 export const charts = {};

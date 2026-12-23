@@ -148,12 +148,15 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
         print("  统计表 schema 已更新，全量重取", flush=True)
     existing_dec = decisions.read_csv(out_dec)
     done_dec = decisions.done_uuids(out_dec)
+    if existing_dec and done_dec:
+        if decisions.upgrade_header(out_dec, decisions.FIELDS):
+            print("  逐手表头已原地升级（保留全部历史行）", flush=True)
     if (existing_dec and not done_dec) or (done_dec and not out_skills.exists()):
         out_dec.unlink(missing_ok=True)
         out_junme.unlink(missing_ok=True)
         out_skills.unlink(missing_ok=True)
         done_dec = set()
-        print("  逐手表 schema 已更新，全量重取", flush=True)
+        print("  逐手表核心 schema 已更新，全量重取", flush=True)
 
     todo = [
         r for r in results

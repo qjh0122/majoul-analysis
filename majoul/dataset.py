@@ -124,6 +124,11 @@ def load_decisions(data_dir: Path) -> dict[str, list[dict]]:
                 "qLoss": to_float(row.get("q_loss")),
                 "kind": row.get("kind") or "heqie",
                 "shanten": to_int(row.get("shanten")),
+                "dora": (row.get("dora") or "").strip(),
+                "jikaze": (row.get("jikaze") or "").strip(),
+                "kyokuRank": to_int(row.get("kyoku_rank")),
+                "kyokuScore": to_int(row.get("kyoku_score")),
+                "oppRiichi": to_int(row.get("opp_riichi")) or 0,
             }
         )
     return out

@@ -728,6 +728,90 @@ export function renderDivergence(rows) {
     ` · 高评分四位 铳 ${gDeal}% 和 ${gWin}%（全局 ${aDeal}% / ${aWin}%）`;
 }
 
+/* ------------------------------ 牌风与短板摘要条 ------------------------------ */
+
+// 复用与 MCP _compute_style_tags 相同的透明量化阈值，让总览首屏 3 秒即可看到牌风与短板。
+export function renderStyleStrip(rows) {
+  const host = document.getElementById("styleStrip");
+  if (!host) return;
+  if (state.variant === "3p" || rows.length < SMALL_SAMPLE) {
+    host.hidden = true;
+    host.innerHTML = "";
+    return;
+  }
+  const t = effTotals(rows);
+  if (!t.kyoku) {
+    host.hidden = true;
+    host.innerHTML = "";
+    return;
+  }
+
+  const agari = (t.agari / t.kyoku) * 100;
+  const houjuu = (t.houjuuHands / t.kyoku) * 100;
+  const furo = (t.furoHands / t.kyoku) * 100;
+  const reach = (t.reach / t.kyoku) * 100;
+  const avgWin = t.agari ? t.winPts / t.agari : null;
+  const avgDeal = t.houjuu ? t.dealPts / t.houjuu : null;
+  const diff = agari - houjuu;
+  const tags = [];
+
+  if (houjuu <= 11.8) tags.push(["#防守稳健型", `放铳率 ${houjuu.toFixed(1)}% ≤ 11.8%`, "is-good"]);
+  else if (houjuu >= 14.5) tags.push(["#高风险强攻型", `放铳率 ${houjuu.toFixed(1)}% ≥ 14.5%`, "is-warn"]);
+
+  if (diff >= 10.5) tags.push(["#和铳差优势", `和铳差 +${diff.toFixed(1)}pp ≥ 10.5pp`, "is-good"]);
+  else if (diff <= 6.5) tags.push(["#和铳差偏紧", `和铳差 +${diff.toFixed(1)}pp ≤ 6.5pp`, "is-warn"]);
+
+  if (furo >= 36.0) tags.push(["#高频副露型", `副露率 ${furo.toFixed(1)}% ≥ 36%`, ""]);
+  else if (furo <= 26.0 && reach >= 19.5) tags.push(["#门清立直型", `副露率 ${furo.toFixed(1)}% ≤ 26% 且立直率 ${reach.toFixed(1)}% ≥ 19.5%`, ""]);
+  else if (furo >= 30.0 && furo < 36.0) tags.push(["#中度副露型", `副露率 ${furo.toFixed(1)}%（30%–36%）`, ""]);
+
+  if (avgWin != null && avgWin >= 6800) tags.push(["#高打点重炮型", `平均和了点 ${Math.round(avgWin)} ≥ 6800`, "is-good"]);
+  else if (avgWin != null && avgWin <= 5800) tags.push(["#速攻小和型", `平均和了点 ${Math.round(avgWin)} ≤ 5800`, ""]);
+
+  if (avgDeal != null && avgDeal >= 5500) tags.push(["#放铳偏贵", `平均铳点 ${Math.round(avgDeal)} ≥ 5500`, "is-warn"]);
+  if (t.kyoku >= 50 && (t.bombed / t.kyoku) * 100 >= 1.5) {
+    tags.push(["#被炸体质", `被炸 ${t.bombed} 次（${((t.bombed / t.kyoku) * 100).toFixed(1)}% ≥ 1.5%）`, "is-warn"]);
+  }
+
+  // 同时找出当前筛选下的四维短板（决策数 ≥ 20 且一致率最低）
+  const skTotals = { heqie: [0, 0], furo: [0, 0], riichi: [0, 0], defense: [0, 0] };
+  for (const g of rows) {
+    if (!g.skills) continue;
+    for (const [k] of SKILL_META) {
+      const cell = g.skills[k];
+      if (!cell) continue;
+      skTotals[k][0] += cell[0] || 0;
+      skTotals[k][1] += cell[1] || 0;
+    }
+  }
+  let worstKey = null;
+  let worstRate = Infinity;
+  for (const [k] of SKILL_META) {
+    const [d, m] = skTotals[k];
+    if (d >= 20 && m / d < worstRate) {
+      worstRate = m / d;
+      worstKey = k;
+    }
+  }
+
+  if (!tags.length && !worstKey) {
+    host.hidden = true;
+    host.innerHTML = "";
+    return;
+  }
+
+  const tagHtml = tags
+    .map(([label, title, cls]) => `<span class="style-tag ${cls}" title="${title}">${label}</span>`)
+    .join("");
+  const worstMeta = worstKey ? SKILL_META.find(([k]) => k === worstKey) : null;
+  const weakHtml = worstMeta
+    ? `<button type="button" class="style-weak" data-skill-jump="${worstKey}" title="点击直达复盘页查看该类恶手">四维短板：<b>${worstMeta[1]}</b> ${fmt.pct(worstRate * 100)} · 看恶手 →</button>`
+    : "";
+
+  host.hidden = false;
+  host.innerHTML = `<div class="style-tags"><span class="style-label">牌风画像</span>${tagHtml || '<span class="dim">均衡型</span>'}</div>${weakHtml}`;
+}
+
 /* ------------------------------ 四维决策画像 ------------------------------ */
 
 const SKILL_META = [
@@ -740,7 +824,18 @@ const SKILL_META = [
 export function renderSkillProfile(rows) {
   const host = document.getElementById("skillStats");
   const hint = document.getElementById("skillHint");
+  const tabs = document.getElementById("skillTabs");
+  const trendWrap = document.getElementById("skillTrendWrap");
   if (!host) return;
+
+  if (tabs) {
+    tabs.querySelectorAll(".sub-tab").forEach((b) =>
+      b.classList.toggle("is-active", b.dataset.stab === state.skillTab)
+    );
+  }
+  const showTrend = state.skillTab === "trend";
+  host.hidden = showTrend;
+  if (trendWrap) trendWrap.hidden = !showTrend;
 
   const totals = { heqie: [0, 0, 0], furo: [0, 0, 0], riichi: [0, 0, 0], defense: [0, 0, 0] };
   let gamesWithSkills = 0;
@@ -776,7 +871,7 @@ export function renderSkillProfile(rows) {
     }
   }
 
-  const items = SKILL_META.map(([k, label, desc]) => {
+  const cardsHtml = SKILL_META.map(([k, label, desc]) => {
     const [d, m, ql] = totals[k];
     const rate = d ? (m / d) * 100 : null;
     const avgLoss = d ? ql / d : null;
@@ -784,9 +879,13 @@ export function renderSkillProfile(rows) {
     const sub = d
       ? `均 Q 损 ${avgLoss.toFixed(3)} · ${fmt.int(d)} 次` + (k === worstKey ? " · 短板" : "")
       : "无样本";
-    return [label, fmt.pct(rate), sub, cls, desc];
-  });
-  host.innerHTML = `<div class="eff-grid eff-grid--4">${items.map(effItem).join("")}</div>`;
+    return `<div class="sum-item skill-item${k === worstKey ? " is-weak" : ""}" data-skill-jump="${k}" title="点击直达全局恶手榜（${label}）">` +
+      `<span>${tip(label, desc)}</span>` +
+      `<b class="${cls}">${fmt.pct(rate)}</b>` +
+      `<em class="eff-sub">${sub}${d ? ' · <span class="skill-go">看恶手 →</span>' : ""}</em>` +
+      `</div>`;
+  }).join("");
+  host.innerHTML = `<div class="eff-grid eff-grid--4">${cardsHtml}</div>`;
 }
 
 /* ------------------------------ 坐席顺位对照 ------------------------------ */
@@ -910,6 +1009,41 @@ function parseDiscardTile(actionText) {
   return m ? m[1] : "";
 }
 
+const WIND_CN = { E: "东·亲", S: "南", W: "西", N: "北" };
+
+function renderTileSpan(code, extraCls = []) {
+  const isRed = code.endsWith("r");
+  const base = isRed ? code.slice(0, -1) : code;
+  let suit = "z";
+  let face = HONOR_CN[base] || base;
+  if (/^[1-9][mps]$/.test(base)) {
+    suit = base[1];
+    face = `${base[0]}${SUIT_CN[suit]}`;
+  }
+  const cls = ["tile", `suit-${suit}`, ...extraCls];
+  if (isRed) cls.push("is-red");
+  return `<span class="${cls.join(" ")}" title="${code}">${face}</span>`;
+}
+
+function renderContextBar(d) {
+  const parts = [];
+  if (d.jikaze) {
+    const isOya = d.jikaze === "E";
+    parts.push(`<span class="ctx-wind${isOya ? " is-oya" : ""}">${WIND_CN[d.jikaze] || d.jikaze}</span>`);
+  }
+  if (d.kyokuRank != null && d.kyokuScore != null) {
+    parts.push(`<span>${d.kyokuRank}位 ${fmt.int(d.kyokuScore)}</span>`);
+  }
+  const doras = String(d.dora || "").trim().split(/\s+/).filter(Boolean);
+  if (doras.length) {
+    parts.push(`<span class="ctx-dora">宝牌指示 ${doras.map((c) => renderTileSpan(c, ["tile-sm"])).join("")}</span>`);
+  }
+  if (d.oppRiichi > 0) {
+    parts.push(`<span class="ctx-riichi">${d.oppRiichi}家立直</span>`);
+  }
+  return parts.length ? `<div class="dec-ctx">${parts.join('<span class="ctx-sep">·</span>')}</div>` : "";
+}
+
 function renderTiles(tehai, actualText, expectedText) {
   const raw = String(tehai || "").trim().split(/\s+/).filter(Boolean);
   if (!raw.length) return `<div class="dec-hand">手牌 -</div>`;
@@ -920,25 +1054,16 @@ function renderTiles(tehai, actualText, expectedText) {
 
   const html = raw
     .map((code) => {
-      const isRed = code.endsWith("r");
-      const base = isRed ? code.slice(0, -1) : code;
-      let suit = "z";
-      let face = HONOR_CN[base] || base;
-      if (/^[1-9][mps]$/.test(base)) {
-        suit = base[1];
-        face = `${base[0]}${SUIT_CN[suit]}`;
-      }
-      const cls = ["tile", `suit-${suit}`];
-      if (isRed) cls.push("is-red");
+      const extra = [];
       if (actTile && !actUsed && code === actTile) {
-        cls.push("is-actual");
+        extra.push("is-actual");
         actUsed = true;
       }
       if (expTile && !expUsed && code === expTile) {
-        cls.push("is-expected");
+        extra.push("is-expected");
         expUsed = true;
       }
-      return `<span class="${cls.join(" ")}" title="${code}">${face}</span>`;
+      return renderTileSpan(code, extra);
     })
     .join("");
   return `<div class="tile-row">${html}</div>`;
@@ -994,6 +1119,7 @@ export function renderDecisions(rows) {
         <span class="dec-badges"><span class="dec-kind">${kLbl}</span>${qTxt}<span>向听 ${d.shanten ?? "-"} · 把握 ${d.confidence === null ? "-" : fmt.pct(d.confidence * 100, 1)}</span></span>
       </div>
       ${gMeta ? `<div class="dec-meta">${gMeta}</div>` : ""}
+      ${renderContextBar(d)}
       ${renderTiles(d.tehai, d.actual, d.expected)}
       <div class="dec-actions">
         <span class="actual">实际 ${d.actual}</span>

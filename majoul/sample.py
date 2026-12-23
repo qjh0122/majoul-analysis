@@ -36,6 +36,7 @@ FIELDS_STATS = [
 FIELDS_DECISIONS = [
     "uuid", "kyoku", "honba", "junme", "tehai", "actual", "expected",
     "confidence", "q_loss", "kind", "shanten",
+    "dora", "jikaze", "kyoku_rank", "kyoku_score", "opp_riichi",
 ]
 FIELDS_JUNME = ["uuid", "junme", "decisions", "deviations"]
 FIELDS_SKILLS = ["uuid", "kind", "decisions", "matches", "q_loss_sum"]
@@ -168,8 +169,13 @@ def _fake_decisions(rng: random.Random, uuid: str) -> list[dict]:
                 "expected": f"打 {rng.choice(hand)}",
                 "confidence": round(rng.uniform(0.72, 0.999), 4),
                 "q_loss": round(rng.uniform(0.04, 0.42), 4),
-                "kind": rng.choices(["heqie", "furo", "riichi", "defense"], weights=[0.55, 0.18, 0.12, 0.15])[0],
+                "kind": (k := rng.choices(["heqie", "furo", "riichi", "defense"], weights=[0.55, 0.18, 0.12, 0.15])[0]),
                 "shanten": rng.randint(0, 4),
+                "dora": rng.choice(TILES),
+                "jikaze": rng.choice(["E", "S", "W", "N"]),
+                "kyoku_rank": rng.randint(1, 4),
+                "kyoku_score": rng.randrange(12000, 38000, 100),
+                "opp_riichi": rng.choice([1, 2]) if k == "defense" else rng.choices([0, 1], weights=[0.85, 0.15])[0],
             }
         )
     return out

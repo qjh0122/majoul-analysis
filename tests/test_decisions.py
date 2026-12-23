@@ -249,10 +249,72 @@ def test_derive_classifies_four_skill_kinds_and_aggregates():
 
 def test_done_uuids_invalidates_old_schema(tmp_path):
     dec_path = tmp_path / "mortal_decisions.csv"
-    # 旧表头（缺少 q_loss / kind）应返回空集合触发全量刷新
+    # 旧表头（缺少 q_loss / kind / 场况字段）应返回空集合触发全量刷新
     dec_path.write_text("uuid,kyoku,honba,junme,shanten,confidence,actual,expected,tehai\nu1,0,0,1,1,0.9,打 1m,打 2m,1m 2m\n", encoding="utf-8")
     assert decisions.done_uuids(dec_path) == set()
 
-    # 新表头包含 q_loss / kind 时正常返回已完成 uuid
-    dec_path.write_text(",".join(decisions.FIELDS) + "\nu1,0,0,1,1m 2m,打 1m,打 2m,0.9,0.2,heqie,1\n", encoding="utf-8")
+    # 新表头包含完整字段时正常返回已完成 uuid
+    dec_path.write_text(",".join(decisions.FIELDS) + "\nu1,0,0,1,1m 2m,打 1m,打 2m,0.9,0.2,heqie,1,9m,E,2,26000,0\n", encoding="utf-8")
     assert decisions.done_uuids(dec_path) == {"u1"}
+
+
+def test_derive_extracts_kyoku_context_dora_wind_rank_score_and_opp_riichi():
+    doc = {
+        "player_id": 2,
+        "mjai_log": [
+            {
+                "type": "start_kyoku",
+                "kyoku": 1,
+                "honba": 0,
+                "oya": 1,
+                "dora_marker": "9m",
+                "scores": [31000, 26000, 22000, 21000],
+            },
+            {"type": "tsumo", "actor": 2, "pai": "1m"},
+            {"type": "dahai", "actor": 2, "pai": "9s"},
+            {"type": "dora", "dora_marker": "5p"},
+            {"type": "reach_accepted", "actor": 0},
+            {"type": "tsumo", "actor": 2, "pai": "2m"},
+            {"type": "reach_accepted", "actor": 3},
+            {"type": "end_kyoku"},
+        ],
+        "review": {
+            "kyokus": [{
+                "kyoku": 0,
+                "honba": 0,
+                "entries": [
+                    {
+                        "is_equal": False, "last_actor": 2, "junme": 0, "shanten": 2,
+                        "details": [
+                            {"prob": 0.9, "q_value": 0.2, "action": {"type": "dahai", "pai": "1m"}},
+                            {"prob": 0.1, "q_value": 0.0, "action": {"type": "dahai", "pai": "9s"}},
+                        ],
+                        "actual": {"type": "dahai", "pai": "9s"},
+                        "expected": {"type": "dahai", "pai": "1m"},
+                        "state": {"tehai": ["1m", "9s"]},
+                    },
+                    {
+                        "is_equal": False, "last_actor": 2, "junme": 2, "shanten": 1,
+                        "details": [
+                            {"prob": 0.9, "q_value": 0.1, "action": {"type": "dahai", "pai": "E"}},
+                            {"prob": 0.1, "q_value": -0.3, "action": {"type": "dahai", "pai": "5m"}},
+                        ],
+                        "actual": {"type": "dahai", "pai": "5m"},
+                        "expected": {"type": "dahai", "pai": "E"},
+                        "state": {"tehai": ["E", "5m"]},
+                    },
+                ],
+            }]
+        },
+    }
+    devs = decisions.derive(doc)["deviations"]
+    assert len(devs) == 2
+    # 第 0 巡：仅初始宝牌指示 9m，0 家立直；seat=2, oya=1 → 南家，22000 排 3 位
+    assert devs[0]["dora"] == "9m"
+    assert devs[0]["jikaze"] == "S"
+    assert devs[0]["kyoku_rank"] == 3
+    assert devs[0]["kyoku_score"] == 22000
+    assert devs[0]["opp_riichi"] == 0
+    # 第 2 巡：杠宝牌 5p 已翻出，actor 0 与 actor 3 两家已立直
+    assert devs[1]["dora"] == "9m 5p"
+    assert devs[1]["opp_riichi"] == 2

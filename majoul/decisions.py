@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +43,7 @@ def _session() -> requests.Session:
 FIELDS = [
     "uuid", "kyoku", "honba", "junme",
     "tehai", "actual", "expected", "confidence", "q_loss", "kind", "shanten",
+    "dora", "jikaze", "kyoku_rank", "kyoku_score", "opp_riichi",
 ]
 # 巡目统计表：junme → 决策数 / 偏离数
 JUNME_FIELDS = ["uuid", "junme", "decisions", "deviations"]
@@ -65,40 +67,68 @@ def action_text(action: dict) -> str:
     return f"{names.get(kind, kind)} {pai}".strip()
 
 
-def _kyoku_reach_turns(doc: dict, seat: int | None) -> list[tuple[int | None, int | None]]:
-    """从 mjai_log 提取每一小局的（对手最早立直巡目, 本人立直巡目），均为 0-based tsumo 计数。"""
-    out: list[tuple[int | None, int | None]] = []
-    in_kyoku = False
+_WINDS = ("E", "S", "W", "N")
+
+
+def _kyoku_contexts(doc: dict, seat: int | None) -> list[dict]:
+    """从 mjai_log 提取每一小局的场况上下文（立直巡目、宝牌指示牌、自风、开局顺位与点数）。"""
+    out: list[dict] = []
+    ctx: dict | None = None
     tsumo = 0
-    opp_r: int | None = None
-    self_r: int | None = None
     for ev in doc.get("mjai_log") or []:
         t = ev.get("type")
         if t == "start_kyoku":
-            if in_kyoku:
-                out.append((opp_r, self_r))
-            in_kyoku = True
+            if ctx is not None:
+                out.append(ctx)
             tsumo = 0
-            opp_r = None
-            self_r = None
-        elif not in_kyoku:
+            oya = ev.get("oya")
+            scores = ev.get("scores") or []
+            jikaze = ""
+            kyoku_score: int | str = ""
+            kyoku_rank: int | str = ""
+            if seat is not None:
+                if isinstance(oya, int):
+                    jikaze = _WINDS[(seat - oya) % 4]
+                if isinstance(scores, list) and len(scores) == 4 and 0 <= seat < 4:
+                    my_sc = int(scores[seat])
+                    kyoku_score = my_sc
+                    kyoku_rank = 1 + sum(
+                        1 for idx, sc in enumerate(scores)
+                        if int(sc) > my_sc or (int(sc) == my_sc and idx < seat)
+                    )
+            dora_m = (ev.get("dora_marker") or "").strip()
+            ctx = {
+                "opp_reach_turns": [],
+                "opp_reached_actors": set(),
+                "self_r": None,
+                "dora_events": [(0, dora_m)] if dora_m else [],
+                "jikaze": jikaze,
+                "kyoku_score": kyoku_score,
+                "kyoku_rank": kyoku_rank,
+            }
+        elif ctx is None:
             continue
         elif t == "tsumo" and ev.get("actor") == seat:
             tsumo += 1
+        elif t == "dora":
+            m = (ev.get("dora_marker") or "").strip()
+            if m:
+                ctx["dora_events"].append((tsumo, m))
         elif t == "reach_accepted":
             actor = ev.get("actor")
             # reach_accepted 发生在某家打牌之后：若此时本人已摸过 k 次牌（tsumo=k），
             # 本人下一次决策对应的 0-based junme 正好是 k（此前已打完 0..k-1 巡）
             turn = tsumo
-            if actor == seat and self_r is None:
-                self_r = turn
-            elif actor != seat and opp_r is None:
-                opp_r = turn
+            if actor == seat and ctx["self_r"] is None:
+                ctx["self_r"] = turn
+            elif actor != seat and actor not in ctx["opp_reached_actors"]:
+                ctx["opp_reached_actors"].add(actor)
+                ctx["opp_reach_turns"].append(turn)
         elif t == "end_kyoku":
-            out.append((opp_r, self_r))
-            in_kyoku = False
-    if in_kyoku:
-        out.append((opp_r, self_r))
+            out.append(ctx)
+            ctx = None
+    if ctx is not None:
+        out.append(ctx)
     return out
 
 
@@ -163,10 +193,13 @@ def derive(doc: dict) -> dict:
     tally: dict[int, list[int]] = {}
     # 四维决策画像：kind → [决策数, 一致数, Q 损和]
     skill_tally: dict[str, list] = {k: [0, 0, 0.0] for k in SKILL_KINDS}
-    reach_turns = _kyoku_reach_turns(doc, seat)
+    contexts = _kyoku_contexts(doc, seat)
 
     for k_idx, kyoku in enumerate(review.get("kyokus") or []):
-        opp_r, self_r = reach_turns[k_idx] if k_idx < len(reach_turns) else (None, None)
+        kctx = contexts[k_idx] if k_idx < len(contexts) else None
+        self_r = kctx["self_r"] if kctx else None
+        opp_turns = kctx["opp_reach_turns"] if kctx else []
+        dora_events = kctx["dora_events"] if kctx else []
         for entry in kyoku.get("entries") or []:
             raw_junme = int(entry.get("junme") or 0)
             junme = raw_junme + 1
@@ -178,7 +211,8 @@ def derive(doc: dict) -> dict:
             cell = tally.setdefault(junme, [0, 0])
             cell[0] += 1
 
-            opp_reached = opp_r is not None and raw_junme >= opp_r
+            opp_riichi = sum(1 for t in opp_turns if raw_junme >= t)
+            opp_reached = opp_riichi > 0
             self_reached = self_r is not None and raw_junme >= self_r
             kind = _classify(entry, details, opp_reached, self_reached)
             sc = skill_tally[kind]
@@ -192,6 +226,7 @@ def derive(doc: dict) -> dict:
             cell[1] += 1
             conf = float(details[0].get("prob") or 0)
             tehai = ((entry.get("state") or {}).get("tehai") or [])
+            dora_str = " ".join(m for t, m in dora_events if raw_junme >= t)
             deviations.append(
                 {
                     "uuid": "",  # 由调用方填
@@ -205,6 +240,11 @@ def derive(doc: dict) -> dict:
                     "q_loss": loss,
                     "kind": kind,
                     "shanten": int(entry.get("shanten") or 0),
+                    "dora": dora_str,
+                    "jikaze": kctx["jikaze"] if kctx else "",
+                    "kyoku_rank": kctx["kyoku_rank"] if kctx else "",
+                    "kyoku_score": kctx["kyoku_score"] if kctx else "",
+                    "opp_riichi": opp_riichi,
                 }
             )
 
@@ -226,26 +266,54 @@ def read_csv(path: Path) -> list[dict]:
         return [row for row in csv.DictReader(handle) if row.get("uuid")]
 
 
+# 核心必选列：缺核心列时才视为旧 schema；场况上下文（dora/jikaze 等）为可选增强列，
+# mjai 静态 JSON 约 15 天后会过期 404，绝不能因新增可选列而删掉本地已保存的历史行。
+_CORE_FIELDS = {
+    "uuid", "kyoku", "honba", "junme",
+    "tehai", "actual", "expected", "confidence", "q_loss", "kind", "shanten",
+}
+
+
+def upgrade_header(path: Path, fields: list[str]) -> bool:
+    """若已有 CSV 缺少新增可选列，原子重写表头并保留全部历史行（不删数据）。"""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        header = list(reader.fieldnames or [])
+        if set(fields).issubset(set(header)):
+            return False
+        rows = list(reader)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(tmp, path)
+    return True
+
+
 def append_rows(path: Path, fields: list[str], data: list[dict]) -> None:
     if not data:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    upgrade_header(path, fields)
     new = not path.exists() or path.stat().st_size == 0
     with path.open("a", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         if new:
             writer.writeheader()
         writer.writerows(data)
 
 
 def done_uuids(path: Path) -> set[str]:
-    """表头缺新字段时返回空集合，触发全量重取（避免新老 schema 混表）。"""
+    """表头缺核心字段时返回空集合；缺可选场况列时保留已有 uuid，避免误删 404 过期历史。"""
     if not path.exists():
         return set()
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         header = set(reader.fieldnames or [])
-        if not set(FIELDS).issubset(header):
+        if not _CORE_FIELDS.issubset(header):
             return set()
         return {row["uuid"] for row in reader if row.get("uuid")}
 

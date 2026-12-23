@@ -124,6 +124,7 @@
 
     <section class="view is-active" id="view-overview">
       <div class="kpi-grid" id="kpiGrid"></div>
+      <div class="style-strip" id="styleStrip" hidden></div>
       <div class="card">
         <div class="card-head"><h2>牌效率</h2><span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看牌效率的口径说明" aria-expanded="false">?</button><span class="tip-body">四个子页签是同一批对局的不同切面：基础、立直、和铳、副露后。基础页分母是本人经历的小局（含流局），自摸率的分母是<b>和了次数</b>；其余三页的分母换成对应子集，写在页签首行。副露率数「有鸣牌的局」，暗杠仍算门清。和了点 / 铳点取结算差值，含本场费与立直棒；平打与段位分无关。</span></span> <span id="efficiencyHint"></span></span></div>
         <div class="sub-tabs" id="statTabs"></div>
@@ -331,9 +332,17 @@
       <div class="card" id="skillCard">
         <div class="card-head">
           <h2>四维决策画像</h2>
-          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看四维决策画像的口径说明" aria-expanded="false">?</button><span class="tip-body">将本人的全部 Mortal 决策互斥归为四类：<b>一般何切</b>（无人立直出牌）、<b>副露判断</b>（有吃碰杠选项）、<b>立直判断</b>（有立直选项）、<b>面对立直防守</b>（他家已立直且本人未听牌）。同时看一致率与平均 Q 值损失，定位最影响胜率的技术短板。</span></span> <span id="skillHint"></span></span>
+          <span class="hint"><span class="tip"><span>口径</span><button class="tip-mark" type="button" aria-label="查看四维决策画像的口径说明" aria-expanded="false">?</button><span class="tip-body">将本人的全部 Mortal 决策互斥归为四类：<b>一般何切</b>（无人立直出牌）、<b>副露判断</b>（有吃碰杠选项）、<b>立直判断</b>（有立直选项）、<b>面对立直防守</b>（他家已立直且本人未听牌）。同时看一致率与平均 Q 值损失，点击任意维度可直达全局恶手榜对应分类。</span></span> <span id="skillHint"></span></span>
+        </div>
+        <div class="sub-tabs" id="skillTabs">
+          <button class="sub-tab is-active" type="button" data-stab="profile">画像</button>
+          <button class="sub-tab" type="button" data-stab="trend">走势</button>
         </div>
         <div class="summary efficiency detail-stats" id="skillStats"></div>
+        <div id="skillTrendWrap" hidden>
+          <div class="chart" id="chartSkillTrend"></div>
+          <p class="note" id="skillTrendNote"></p>
+        </div>
       </div>
       <div class="card" id="seatCard">
         <div class="card-head">

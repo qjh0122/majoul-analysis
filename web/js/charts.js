@@ -1688,3 +1688,115 @@ export function renderJunmeChart(rows) {
       : "";
   }
 }
+
+/* ------------------------------ 四维决策走势 ------------------------------ */
+
+const SKILL_TREND_SERIES = [
+  { key: "heqie", name: "一般何切", color: "#2d6a4f" },
+  { key: "furo", name: "副露判断", color: "#3d7ea6" },
+  { key: "riichi", name: "立直判断", color: "#b68b38" },
+  { key: "defense", name: "面对立直防守", color: "#c2614b" },
+];
+const SKILL_TREND_MIN_GAMES = 100;
+const SKILL_TREND_WINDOW = 50;
+const SKILL_TREND_MIN_DEC = 15;
+
+export function renderSkillTrend(rows) {
+  const host = document.getElementById("chartSkillTrend");
+  const note = document.getElementById("skillTrendNote");
+  if (!host) return;
+
+  const usable = [...rows]
+    .filter((g) => g.skills && Object.keys(g.skills).length)
+    .sort((a, b) => (a.startTime < b.startTime ? -1 : a.startTime > b.startTime ? 1 : 0));
+
+  if (usable.length < SKILL_TREND_MIN_GAMES) {
+    if (charts.chartSkillTrend) {
+      charts.chartSkillTrend.dispose();
+      delete charts.chartSkillTrend;
+    }
+    host.innerHTML = `<div class="empty">样本不足 ${SKILL_TREND_MIN_GAMES} 局（当前 ${usable.length} 局），暂不出四维走势</div>`;
+    if (note) note.textContent = `需要 ≥ ${SKILL_TREND_MIN_GAMES} 局带四维画像的对局`;
+    return;
+  }
+
+  const dates = [];
+  const dataByKey = Object.fromEntries(SKILL_TREND_SERIES.map((s) => [s.key, []]));
+  const decByKey = Object.fromEntries(SKILL_TREND_SERIES.map((s) => [s.key, []]));
+
+  for (let i = SKILL_TREND_WINDOW - 1; i < usable.length; i += 1) {
+    dates.push((usable[i].startTime || "").slice(0, 10));
+    for (const s of SKILL_TREND_SERIES) {
+      let dSum = 0;
+      let mSum = 0;
+      for (let j = i - SKILL_TREND_WINDOW + 1; j <= i; j += 1) {
+        const cell = usable[j].skills?.[s.key];
+        if (!cell) continue;
+        dSum += cell[0] || 0;
+        mSum += cell[1] || 0;
+      }
+      decByKey[s.key].push(dSum);
+      dataByKey[s.key].push(dSum >= SKILL_TREND_MIN_DEC ? Number(((mSum / dSum) * 100).toFixed(1)) : null);
+    }
+  }
+
+  const tickLabels = buildTimeTicks(dates, 7);
+  const chart = ensureChart("chartSkillTrend");
+  chart.setOption(
+    {
+      animation: false,
+      grid: { left: 46, right: 16, top: 32, bottom: 26 },
+      legend: { top: 0, right: 8, itemWidth: 12, itemHeight: 6, textStyle: { fontSize: 11, color: "#6c6a64" } },
+      tooltip: {
+        trigger: "axis",
+        formatter: (items) => {
+          const idx = items?.[0]?.dataIndex ?? 0;
+          const lines = [`<b>${dates[idx] || ""}</b>（近 ${SKILL_TREND_WINDOW} 局）`];
+          for (const it of items || []) {
+            const s = SKILL_TREND_SERIES.find((x) => x.name === it.seriesName);
+            const d = s ? decByKey[s.key][idx] : 0;
+            lines.push(
+              it.value == null
+                ? `${it.marker}${it.seriesName}：样本不足（${d} 次）`
+                : `${it.marker}${it.seriesName}：<b>${it.value.toFixed(1)}%</b>（${d} 次）`
+            );
+          }
+          return lines.join("<br>");
+        },
+      },
+      xAxis: {
+        type: "category",
+        data: dates,
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: "#e5e3dc" } },
+        axisLabel: {
+          color: "#8a8880",
+          fontSize: 10.5,
+          interval: 0,
+          formatter: (_, idx) => tickLabels[idx] || "",
+        },
+      },
+      yAxis: {
+        type: "value",
+        scale: true,
+        axisLabel: { color: "#8a8880", fontSize: 10.5, formatter: "{value}%" },
+        splitLine: { lineStyle: { color: "#f0eee8" } },
+      },
+      series: SKILL_TREND_SERIES.map((s) => ({
+        name: s.name,
+        type: "line",
+        data: dataByKey[s.key],
+        smooth: false,
+        symbol: "none",
+        connectNulls: false,
+        lineStyle: { color: s.color, width: 2 },
+        itemStyle: { color: s.color },
+      })),
+    },
+    true
+  );
+
+  if (note) {
+    note.textContent = `N=${usable.length} · ${SKILL_TREND_WINDOW} 局滑动加权一致率 · 单窗 < ${SKILL_TREND_MIN_DEC} 次留空`;
+  }
+}
