@@ -562,16 +562,17 @@ export function initFilters() {
   );
 
   const drawer = document.getElementById("drawer");
+  const openDrawer = () => {
+    if (!drawer) return;
+    drawer.classList.add("is-open");
+    drawer.setAttribute("aria-hidden", "false");
+  };
   const closeDrawer = () => {
     if (!drawer) return;
     drawer.classList.remove("is-open");
     drawer.setAttribute("aria-hidden", "true");
   };
-  on("methodBtn", "click", () => {
-    if (!drawer) return;
-    drawer.classList.add("is-open");
-    drawer.setAttribute("aria-hidden", "false");
-  });
+  ["methodBtn", "methodBtnMobile"].forEach((id) => on(id, "click", openDrawer));
   on("drawerClose", "click", closeDrawer);
   on("drawer", "click", (e) => {
     if (e.target === drawer) closeDrawer();
@@ -668,24 +669,29 @@ export function resetFilters({ rerender = true } = {}) {
   if (rerender) renderAll();
 }
 
-// 四麻 / 三麻切换：只有索引里存在三麻数据集时才出现
+// 四麻 / 三麻切换：只有索引里存在三麻数据集时才出现（同步桌面侧栏与手机工具栏）
 function renderVariantSwitch(list) {
-  const host = document.getElementById("variantSwitch");
-  if (!host) return;
+  const hosts = [
+    document.getElementById("variantSwitch"),
+    document.getElementById("variantSwitchMobile"),
+  ].filter(Boolean);
+  if (!hosts.length) return;
   const has3p = list.some((d) => (d.variant || "4p") === "3p");
-  host.hidden = !has3p;
-  if (!has3p) return;
-  host.querySelectorAll(".vs-item").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.variant === state.variant);
-    btn.onclick = () => {
-      if (btn.dataset.variant === state.variant) return;
-      const pool = list.filter((d) => (d.variant || "4p") === btn.dataset.variant);
-      const target = pool.find((d) => d.primary) || pool[0];
-      if (!target) return;
-      loadDataset(target.file, list).catch((err) => {
-        document.getElementById("kpiGrid").innerHTML = `<div class="card">切换失败：${err.message}</div>`;
-      });
-    };
+  hosts.forEach((host) => {
+    host.hidden = !has3p;
+    if (!has3p) return;
+    host.querySelectorAll(".vs-item").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.variant === state.variant);
+      btn.onclick = () => {
+        if (btn.dataset.variant === state.variant) return;
+        const pool = list.filter((d) => (d.variant || "4p") === btn.dataset.variant);
+        const target = pool.find((d) => d.primary) || pool[0];
+        if (!target) return;
+        loadDataset(target.file, list).catch((err) => {
+          document.getElementById("kpiGrid").innerHTML = `<div class="card">切换失败：${err.message}</div>`;
+        });
+      };
+    });
   });
 }
 

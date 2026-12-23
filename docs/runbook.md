@@ -128,7 +128,7 @@ python -m majoul batch                # 并发补齐 + 自动重试
 python -m majoul reports
 ```
 
-- 产物：`mortal_stats.csv`（和了 / 放铳 / 自摸 / 流局 / 立直 / 副露次数与点数，含 `houjuu_hands` 与 `reach_declare_houjuu`）
+- 产物：`mortal_stats.csv`（和了 / 放铳 / 自摸 / 流局 / 立直 / 副露次数与点数，含 `houjuu_hands`、`reach_declare_houjuu` 与亲/子家拆分 `oya_*`；新增可选列时原地升级表头，不删除过期 404 历史行）
 - 走的是结果页里 `?data=` 指向的**静态**报告 JSON，不用过验证、不消耗额度，500 局约 1 分钟
 - `sync` 中会与 `decisions` 合并成单遍下载（`_backfill`），每局只取一次报告 JSON 并每 50 局落盘；单独跑 `reports` / `decisions` 时仍支持断点续跑
 - 每局都会用重建的终局分数与顺位和牌谱屋记录对一次；顺位必须完全一致，不一致会打印警告
@@ -140,7 +140,7 @@ python -m majoul reports
 python -m majoul decisions
 ```
 
-- 从同一份报告 JSON 的 `review.kyokus[].entries` 提取**全量** `is_equal = false` 的偏离写入 `mortal_decisions.csv`（含真实 EV/Q 值损失 `q_loss` 与四维分类 `kind`），同时写入巡目统计 `mortal_junme.csv` 与四维决策画像 `mortal_skills.csv`（何切 / 副露 / 立直 / 防守）。
+- 从同一份报告 JSON 的 `review.kyokus[].entries` 提取**全量** `is_equal = false` 的偏离写入 `mortal_decisions.csv`（含真实 EV/Q 值损失 `q_loss`、四维分类 `kind` 与场况上下文 `dora / jikaze / kyoku_rank / kyoku_score / opp_riichi`），同时写入巡目统计 `mortal_junme.csv` 与四维决策画像 `mortal_skills.csv`（何切 / 副露 / 立直 / 防守）。
 - 截断到每局 3 条（按 `q_loss` 优先排序）是在 `dataset` 阶段进前端载荷时做的，这样既控制载荷体积，又不影响全量巡目与四维画像统计口径。
 - 中断可续跑；报告 JSON 结构变化时加 `--refresh` 重取即可，不消耗额度。
 
@@ -150,8 +150,8 @@ python -m majoul decisions
 python -m majoul baseline
 ```
 
-- 抓牌谱屋 `/statistics/data-by-rank` 的 Throne / Jade / Gold 三个四麻南场表，
-  写入 `web/data/baseline.json`（约 31 KB）。
+- 抓牌谱屋四麻（`amae-koromo.sapk.ch`）与三麻（`ikeda.sapk.ch`）`/statistics/data-by-rank` 的 Throne / Jade / Gold 南场表，
+  写入 `web/data/baseline.json`（约 59 KB，含 `rooms` 与 `rooms3p`）。
 - 全是**聚合值**，没有玩家 ID 或牌谱链接，因此不涉及他人隐私，也不用抓别人的对局。
 - 报表按「主战房间 + 最近段位」自动对照；缺文件时该卡自动隐藏。
 

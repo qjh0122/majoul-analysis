@@ -57,8 +57,13 @@
     </nav>
     <header class="toolbar">
       <div class="filters" id="filters">
-        <!-- 侧栏在窄屏整块隐藏，数据集切换器必须另有一个入口，否则手机上换不了人 -->
+        <!-- 侧栏在窄屏整块隐藏，四麻/三麻、数据集与口径说明需在工具栏提供等价入口 -->
+        <div class="variant-switch variant-mobile" id="variantSwitchMobile" hidden>
+          <button type="button" class="vs-item is-active" data-variant="4p">四麻</button>
+          <button type="button" class="vs-item" data-variant="3p">三麻</button>
+        </div>
         <select id="datasetSelectMobile" class="select dataset-mobile" aria-label="选择数据集" hidden></select>
+        <button type="button" class="icon-btn method-mobile" id="methodBtnMobile">口径说明</button>
         <div class="filter-group filter-group--time" id="timeFilter">
           <button class="filter-trigger" id="timeTrigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="timeMenu">
             时间<b id="timeLabel">全部</b><i class="ft-caret" aria-hidden="true"></i>

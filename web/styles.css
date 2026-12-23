@@ -583,10 +583,14 @@ html, body {
 }
 
 /* 手机端侧栏放不下：隐藏它就等于砍掉四个视图，所以必须补一个等价的入口 */
-.mobile-nav { display: none; }
+.mobile-nav, .variant-mobile, .method-mobile { display: none; }
+.variant-mobile[hidden] { display: none !important; }
 @media (max-width: 860px) {
   .sidebar { display: none; }
   .dataset-mobile { display: block; }
+  .variant-mobile:not([hidden]) { display: grid; margin: 0; }
+  .variant-mobile .vs-item { padding: 4px 8px; }
+  .method-mobile { display: inline-flex; align-items: center; padding: 4px 9px; font-size: 12px; }
   .mobile-nav {
     display: flex; gap: 3px;
     position: sticky; top: 0; z-index: 20;
@@ -597,6 +601,13 @@ html, body {
   .main { padding: 14px; }
   .recent-row { grid-template-columns: 82px 48px 34px 66px 1fr; gap: 6px; }
   .recent-row > :nth-child(5), .recent-row > :nth-child(6) { display: none; }
+  /* 手机端对局表保留核心 6 列（时间 / 房间 / 位次 / 点数收支 / Rating / 操作），避免大幅横向拖动 */
+  #gamesTable th:nth-child(4), #gamesTable td:nth-child(4),
+  #gamesTable th:nth-child(7), #gamesTable td:nth-child(7),
+  #gamesTable th:nth-child(8), #gamesTable td:nth-child(8),
+  #gamesTable th:nth-child(9), #gamesTable td:nth-child(9),
+  #gamesTable th:nth-child(10), #gamesTable td:nth-child(10) { display: none; }
+  #gamesTable th, #gamesTable td { padding: 6px 8px; }
 }
 
 /* ---------- 术语说明：hover / 点击展开 ----------
