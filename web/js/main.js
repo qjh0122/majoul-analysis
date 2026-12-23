@@ -473,6 +473,7 @@ export function initFilters() {
     state.reviewMode = btn.dataset.rmode;
     state.reviewExpanded = false;
     state.quizPick = null;
+    state.quizKey = null;
     renderDecisions(applyFilters());
   });
 
@@ -483,6 +484,7 @@ export function initFilters() {
     state.reviewExpanded = false;
     state.quizIdx = 0;
     state.quizPick = null;
+    state.quizKey = null;
     renderDecisions(applyFilters());
   });
 
@@ -499,6 +501,7 @@ export function initFilters() {
       const key = pickBtn.dataset.quizKey;
       const exp = pickBtn.dataset.quizExp;
       state.quizPick = pick;
+      state.quizKey = key;
       const store = loadQuizStore();
       store.total += 1;
       if (quizNormAction(pick) === exp) {
@@ -514,6 +517,7 @@ export function initFilters() {
     if (e.target.closest("[data-quiz-next]")) {
       state.quizIdx += 1;
       state.quizPick = null;
+      state.quizKey = null;
       renderDecisions(applyFilters());
       return;
     }
@@ -521,6 +525,7 @@ export function initFilters() {
       state.quizOnlyWrong = !state.quizOnlyWrong;
       state.quizIdx = 0;
       state.quizPick = null;
+      state.quizKey = null;
       renderDecisions(applyFilters());
       return;
     }
@@ -529,6 +534,7 @@ export function initFilters() {
       state.quizOnlyWrong = false;
       state.quizIdx = 0;
       state.quizPick = null;
+      state.quizKey = null;
       renderDecisions(applyFilters());
     }
   });
@@ -756,7 +762,7 @@ export async function loadDataset(file, list = []) {
 // 新脚本要绑的节点旧骨架里没有，表现就是整页一句「数据集加载失败」。
 // 缺关键节点时带 ?v= 时间戳重载一次（绕过 HTML 缓存），并用 sessionStorage 防循环。
 const SKEW_KEY = "majoul.skewReload";
-const REQUIRED_NODES = ["statTabs", "statPanels", "threeTabs", "threeRankPoints", "gamesTable", "mobileNav"];
+const REQUIRED_NODES = ["statTabs", "statPanels", "threeTabs", "threeRankPoints", "gamesTable", "mobileNav", "skillTabs", "skillTrendWrap", "threeBaselineCard", "styleStrip", "variantSwitchMobile", "methodBtnMobile"];
 
 function pageIsStale() {
   return REQUIRED_NODES.some((id) => !document.getElementById(id));

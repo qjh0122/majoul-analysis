@@ -1126,7 +1126,10 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
   });
 
   const wrongInPool = fullPool.filter((x) => store.wrong[x.key]);
-  const pool = state.quizOnlyWrong ? wrongInPool : fullPool;
+  // 「只练错题」答对本题后，保留本题在当前视口直到点「下一题」，避免刚答对就跳题看不到解析
+  const pool = state.quizOnlyWrong
+    ? fullPool.filter((x) => store.wrong[x.key] || (state.quizPick !== null && x.key === state.quizKey))
+    : fullPool;
   const accTxt = store.total ? `${((store.right / store.total) * 100).toFixed(1)}%（${store.right}/${store.total}）` : "尚未作答";
   const barHtml = `<div class="quiz-bar">
     <span>题库 <b>${pool.length}</b> 题 · 累计正确率 <b>${accTxt}</b> · 错题 <b>${wrongInPool.length}</b></span>
@@ -1148,7 +1151,7 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
   const idx = ((state.quizIdx % pool.length) + pool.length) % pool.length;
   state.quizIdx = idx;
   const { d, g, key } = pool[idx];
-  const answered = state.quizPick !== null;
+  const answered = state.quizPick !== null && state.quizKey === key;
   const expNorm = quizNormAction(d.expected);
   const pickNorm = answered ? quizNormAction(state.quizPick) : "";
   const isOk = answered && pickNorm === expNorm;

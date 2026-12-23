@@ -1740,7 +1740,8 @@ export function renderSkillTrend(rows) {
     }
   }
 
-  const tickLabels = buildTimeTicks(dates, 7);
+  const slots = dates.map(() => ({ gap: false }));
+  const tickLabels = buildTimeTicks(slots, dates, dates[0], dates[dates.length - 1], 7);
   const chart = ensureChart("chartSkillTrend");
   chart.setOption(
     {
