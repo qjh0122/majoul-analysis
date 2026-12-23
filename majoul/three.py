@@ -355,6 +355,19 @@ def build(
     total = sum(r["count"] for r in rooms.values())
     default = max(rooms.items(), key=lambda kv: kv[1]["count"])[0]
     latest = segments[-1] if segments else None
+    baseline = None
+    bl_path = WEB_DIR / "data" / "baseline.json"
+    if bl_path.exists():
+        try:
+            raw_bl = json.loads(bl_path.read_text(encoding="utf-8"))
+            if raw_bl.get("rooms3p"):
+                baseline = {
+                    "fetchedAt": raw_bl.get("fetchedAt"),
+                    "rooms": raw_bl["rooms3p"],
+                }
+        except (OSError, ValueError):
+            baseline = None
+
     data = {
         "variant": "3p",
         "player": {"name": nickname or str(player_id), "sapkId": player_id},
@@ -369,6 +382,7 @@ def build(
         },
         "rooms": rooms,
         "defaultRoom": default,
+        "baseline": baseline,
         "rankPoints": {
             "constants": {
                 "rankDelta": RANK_DELTA_3,

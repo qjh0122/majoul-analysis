@@ -143,9 +143,12 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
 
     existing_stats = reports.read_csv(out_stats)
     done_stats = reports.done_uuids(out_stats)
+    if existing_stats and done_stats:
+        if reports.upgrade_header(out_stats):
+            print("  统计表头已原地升级（保留全部历史行）", flush=True)
     if existing_stats and not done_stats:
         out_stats.unlink()
-        print("  统计表 schema 已更新，全量重取", flush=True)
+        print("  统计表核心 schema 已更新，全量重取", flush=True)
     existing_dec = decisions.read_csv(out_dec)
     done_dec = decisions.done_uuids(out_dec)
     if existing_dec and done_dec:

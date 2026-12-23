@@ -502,6 +502,20 @@ export function renderStats(rows) {
             ["平均被炸点", fmt.int(t.bombed ? Math.round(t.bombedPts / t.bombed) : null), "点 / 次", "neg", "被炸时的平均失点。"],
           ],
         },
+        ...(t.oyaKyokus > 0
+          ? [{
+              title: `亲家（庄）vs 子家（闲）· ${t.oyaGames} 局样本`,
+              columns: 6,
+              items: [
+                ["亲家和了率", pct(t.oyaAgari, t.oyaKyokus), `${t.oyaAgari} / ${t.oyaKyokus} 局`, "", "坐庄小局的和了率。"],
+                ["亲家放铳率", pct(t.oyaHoujuu, t.oyaKyokus), `${t.oyaHoujuu} / ${t.oyaKyokus} 局`, "neg", "坐庄小局的放铳率。"],
+                ["亲家均打点", fmt.int(t.oyaAgari ? Math.round(t.oyaWinPts / t.oyaAgari) : null), "点 / 次", "", "坐庄和了的平均打点（理论约为子家 1.5 倍）。"],
+                ["子家和了率", pct(t.koAgari, t.koKyokus), `${t.koAgari} / ${t.koKyokus} 局`, "", "闲家小局的和了率。"],
+                ["子家放铳率", pct(t.koHoujuu, t.koKyokus), `${t.koHoujuu} / ${t.koKyokus} 局`, "neg", "闲家小局的放铳率。"],
+                ["子家均打点", fmt.int(t.koAgari ? Math.round(t.koWinPts / t.koAgari) : null), "点 / 次", "", "闲家和了的平均打点。"],
+              ],
+            }]
+          : []),
       ],
     },
     furo: {
@@ -1069,6 +1083,138 @@ function renderTiles(tehai, actualText, expectedText) {
   return `<div class="tile-row">${html}</div>`;
 }
 
+const QUIZ_STORAGE_KEY = "majoul.quiz.v1";
+
+export function loadQuizStore() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUIZ_STORAGE_KEY) || "{}");
+    return {
+      wrong: raw && typeof raw.wrong === "object" && raw.wrong ? raw.wrong : {},
+      right: Number(raw?.right) || 0,
+      total: Number(raw?.total) || 0,
+    };
+  } catch {
+    return { wrong: {}, right: 0, total: 0 };
+  }
+}
+
+export function saveQuizStore(store) {
+  try {
+    localStorage.setItem(QUIZ_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // 隐私模式忽略
+  }
+}
+
+export function quizNormAction(text) {
+  return String(text || "").replace(/（摸切）$/, "").trim();
+}
+
+function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
+  const store = loadQuizStore();
+  const fullPool = [];
+  for (const g of withDec) {
+    for (const d of g.decisions || []) {
+      if (kindOk(d)) fullPool.push({ d, g, key: `${g.uuid}:${d.kyoku}:${d.honba}:${d.junme}` });
+    }
+  }
+  fullPool.sort((a, b) => {
+    const qa = a.d.qLoss ?? -1;
+    const qb = b.d.qLoss ?? -1;
+    if (qb !== qa) return qb - qa;
+    return (b.d.confidence || 0) - (a.d.confidence || 0);
+  });
+
+  const wrongInPool = fullPool.filter((x) => store.wrong[x.key]);
+  const pool = state.quizOnlyWrong ? wrongInPool : fullPool;
+  const accTxt = store.total ? `${((store.right / store.total) * 100).toFixed(1)}%（${store.right}/${store.total}）` : "尚未作答";
+  const barHtml = `<div class="quiz-bar">
+    <span>题库 <b>${pool.length}</b> 题 · 累计正确率 <b>${accTxt}</b> · 错题 <b>${wrongInPool.length}</b></span>
+    <span class="quiz-bar-actions">
+      <button type="button" class="chip${state.quizOnlyWrong ? " is-active" : ""}" data-quiz-wrong-only="1">只练错题 (${wrongInPool.length})</button>
+      <button type="button" class="chip" data-quiz-reset="1">重置记录</button>
+    </span>
+  </div>`;
+
+  if (!pool.length) {
+    host.innerHTML =
+      barHtml +
+      `<div class="empty">${state.quizOnlyWrong ? "当前筛选下暂无错题，点上方按钮切回全部题库。" : "当前类型下没有可练习的题目"}</div>`;
+    if (hint) hint.textContent = "盲测练习 · 0 题";
+    if (note) note.textContent = "按 Q 值损失由重到轻出题 · 点击手牌或动作按钮作答";
+    return;
+  }
+
+  const idx = ((state.quizIdx % pool.length) + pool.length) % pool.length;
+  state.quizIdx = idx;
+  const { d, g, key } = pool[idx];
+  const answered = state.quizPick !== null;
+  const expNorm = quizNormAction(d.expected);
+  const pickNorm = answered ? quizNormAction(state.quizPick) : "";
+  const isOk = answered && pickNorm === expNorm;
+  const kLbl = KIND_LABEL[d.kind] || "何切";
+
+  // 渲染手牌：未作答时可点击且不标红绿框；作答后揭晓「你的选择(红) vs 推荐(绿)」
+  const tilesHtml = answered
+    ? renderTiles(d.tehai, state.quizPick, d.expected)
+    : `<div class="tile-row">${String(d.tehai || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((code) => `<button type="button" class="tile-btn" data-quiz-pick="打 ${code}" data-quiz-key="${key}" data-quiz-exp="${expNorm}">${renderTileSpan(code, ["is-clickable"])}</button>`)
+        .join("")}</div>`;
+
+  // 若推荐或实战包含非打牌动作（立直 / 碰 / 吃 / 过 / 和了等），补充对应动作按钮
+  const nonDiscard = [];
+  for (const act of [d.expected, d.actual]) {
+    const norm = quizNormAction(act);
+    if (norm && !norm.startsWith("打 ") && !nonDiscard.includes(norm)) nonDiscard.push(norm);
+  }
+  if (nonDiscard.length === 1 && !nonDiscard.includes("过")) nonDiscard.push("过");
+  if ((d.kyoku + d.junme) % 2 === 1) nonDiscard.reverse();
+
+  const extraBtns =
+    !answered && nonDiscard.length
+      ? `<div class="quiz-actions">${nonDiscard
+          .map(
+            (act) =>
+              `<button type="button" class="quiz-act-btn" data-quiz-pick="${act}" data-quiz-key="${key}" data-quiz-exp="${expNorm}">${act}</button>`
+          )
+          .join("")}</div>`
+      : "";
+
+  const verdictHtml = answered
+    ? `<div class="quiz-verdict ${isOk ? "is-ok" : "is-err"}">
+        <b>${isOk ? "✓ 命中 Mortal 推荐" : "✗ 与推荐不同"}</b>
+        <span>你的选择：${state.quizPick} · 实战：${d.actual} · 推荐：<b>${d.expected}</b>${
+          d.qLoss != null ? ` · Q 损 −${Number(d.qLoss).toFixed(3)}` : ""
+        }${d.confidence != null ? ` · 把握 ${fmt.pct(d.confidence * 100, 1)}` : ""}</span>
+      </div>
+      <div class="quiz-foot">
+        <span class="dim">${fmt.date(g.startTime)} · ${roomName(g)} · ${g.rank}位${
+          g.reportUrl ? ` · <a href="${g.reportUrl}" target="_blank" rel="noreferrer">查看完整报告</a>` : ""
+        }</span>
+        <button type="button" class="quiz-next" data-quiz-next="1">下一题 →</button>
+      </div>`
+    : `<div class="quiz-prompt">请点击上方手牌${nonDiscard.length ? "或下方动作按钮" : ""}选择你的打法</div>`;
+
+  host.innerHTML =
+    barHtml +
+    `<div class="decision-row quiz-card">
+      <div class="dec-head">
+        <b>第 ${idx + 1} / ${pool.length} 题 · ${kyokuName(d.kyoku, d.honba)} · 第 ${d.junme} 巡</b>
+        <span class="dec-badges"><span class="dec-kind">${kLbl}</span><span>向听 ${d.shanten ?? "-"}</span></span>
+      </div>
+      ${renderContextBar(d)}
+      ${tilesHtml}
+      ${extraBtns}
+      ${verdictHtml}
+    </div>`;
+
+  if (hint) hint.textContent = `盲测练习 · 第 ${idx + 1}/${pool.length} 题`;
+  if (note) note.textContent = "按 Q 值损失由重到轻出题 · 点击手牌作答，错题自动记入本地";
+}
+
 export function renderDecisions(rows) {
   const select = document.getElementById("decisionGame");
   const picker = document.getElementById("reviewPicker");
@@ -1106,6 +1252,14 @@ export function renderDecisions(rows) {
     return `${["东", "南", "西", "北"][Math.floor(v / 4)]}${(v % 4) + 1}局${h ? ` · ${h}本场` : ""}`;
   };
 
+  const kindOk = (d) => state.reviewKind === "all" || (d.kind || "heqie") === state.reviewKind;
+
+  if (state.reviewMode === "quiz") {
+    if (picker) picker.hidden = true;
+    renderQuiz(withDec, kindOk, kyokuName, host, hint, note);
+    return;
+  }
+
   const cardHtml = (d, game = null) => {
     const kLbl = KIND_LABEL[d.kind] || "何切";
     const qTxt = d.qLoss != null ? `<span class="dec-qloss">Q 损 −${Number(d.qLoss).toFixed(3)}</span>` : "";
@@ -1127,8 +1281,6 @@ export function renderDecisions(rows) {
       </div>
     </div>`;
   };
-
-  const kindOk = (d) => state.reviewKind === "all" || (d.kind || "heqie") === state.reviewKind;
 
   if (state.reviewMode === "global") {
     if (picker) picker.hidden = true;
@@ -1715,6 +1867,73 @@ export function renderThree(data, room) {
   const note = document.getElementById("threeNote");
   if (note) {
     note.textContent = `${n} 局 · ${t.roomLabel} · 平均顺位 ${avg == null ? "-" : avg.toFixed(2)}（基准 2.0）`;
+  }
+  renderThreeBaseline(data, room);
+}
+
+export function renderThreeBaseline(data, room) {
+  const card = document.getElementById("threeBaselineCard");
+  const tbody = document.getElementById("threeBaselineBody");
+  const hint = document.getElementById("threeBaselineHint");
+  const note = document.getElementById("threeBaselineNote");
+  if (!card || !tbody) return;
+
+  const bl = data?.baseline;
+  const pickRoom = room || data?.defaultRoom || "";
+  const baseRoomKey = pickRoom.replace(/ East$/, "");
+  const t = data?.rooms?.[pickRoom] || data?.rooms?.[baseRoomKey] || null;
+  const lvlId = t?.level?.id;
+  let danCode = "";
+  if (lvlId) {
+    const major = Math.floor((lvlId % 10000) / 100);
+    const minor = lvlId % 100;
+    const prefix = { 1: "Nv", 2: "Cl", 3: "Ex", 4: "Ms", 5: "St", 6: "Ce" }[major];
+    if (prefix) danCode = `${prefix}${minor}`;
+  }
+  const b = bl?.rooms?.[baseRoomKey]?.[danCode];
+  if (!t || !b || pickRoom.endsWith(" East")) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  const rates = t.rankRates || [];
+  const e = t.extended || {};
+  const comparable = (t.count || 0) >= 20;
+  const pct = (v) => (v == null ? "-" : `${(v * 100).toFixed(1)}%`);
+  const defs = [
+    ["平均顺位", t.avgRank, b.avgRank, "lower", 3],
+    ["一位率", rates[0], b.firstRate, "higher", 1],
+    ["三位率", rates[2], b.thirdRate, "lower", 1],
+    ["被飞率", t.negativeRate, b.bustingRate, "lower", 1],
+    ["和了率", e["和牌率"], b.winRate, "higher", 1],
+    ["放铳率", e["放铳率"], b.dealInRate, "lower", 1],
+    ["副露率", e["副露率"], b.callRate, "none", 1],
+    ["立直率", e["立直率"], b.riichiRate, "none", 1],
+    ["自摸率", e["自摸率"], b.tsumoRate, "higher", 1],
+    ["流局率", e["流局率"], b.exhaustiveRate, "none", 1],
+  ];
+  tbody.innerHTML = defs
+    .map(([label, a, z, dir, digits]) => {
+      if (a == null || z == null) return `<tr><td>${label}</td><td>-</td><td>-</td><td>-</td></tr>`;
+      const diff = a - z;
+      const isRank = digits === 3;
+      let cls = "flat";
+      if (comparable && dir !== "none" && Math.abs(diff) > 1e-9) {
+        cls = (dir === "lower" ? diff < 0 : diff > 0) ? "better" : "worse";
+      }
+      const show = (v) => (isRank ? Number(v).toFixed(3) : pct(v));
+      const delta = isRank
+        ? `${diff >= 0 ? "+" : ""}${diff.toFixed(3)}`
+        : `${diff >= 0 ? "+" : ""}${(diff * 100).toFixed(1)}pp`;
+      return `<tr><td>${label}</td><td>${show(a)}</td><td>${show(z)}</td><td class="${cls}">${delta}</td></tr>`;
+    })
+    .join("");
+  if (hint) hint.textContent = `${t.roomLabel || baseRoomKey} · ${t.level?.label || danCode}`;
+  if (note) {
+    note.textContent =
+      `本人 ${t.count || 0} 局 · 基准 ${fmt.int(b.matches || 0)} 局` +
+      `（${(bl.fetchedAt || "").slice(0, 10)} 抓取）` +
+      (!comparable ? " · 样本少，差值不可比" : "");
   }
 }
 

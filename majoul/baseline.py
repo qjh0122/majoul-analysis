@@ -25,10 +25,17 @@ from .browser import close_quietly, make_driver
 from .config import WEB_DIR
 
 URL = "https://amae-koromo.sapk.ch/statistics/data-by-rank"
+URL_3P = "https://ikeda.sapk.ch/statistics/data-by-rank"
 ROOMS = ("Throne", "Jade", "Gold")
 
 COLUMNS = (
     "lvl", "firstRate", "secondRate", "thirdRate", "fourthRate",
+    "bustingRate", "avgRank", "winRate", "dealInRate", "callRate",
+    "riichiRate", "tsumoRate", "exhaustiveRate", "drawTenpaiRate",
+    "matches", "players",
+)
+COLUMNS_3P = (
+    "lvl", "firstRate", "secondRate", "thirdRate",
     "bustingRate", "avgRank", "winRate", "dealInRate", "callRate",
     "riichiRate", "tsumoRate", "exhaustiveRate", "drawTenpaiRate",
     "matches", "players",
@@ -42,7 +49,7 @@ PERCENT_FIELDS = {
 _READ_TABLE = """
 const rows = [...document.querySelectorAll('table')][0].querySelectorAll('tr');
 return [...rows].map(tr => [...tr.querySelectorAll('th,td')].map(td => (td.textContent||'').trim()))
-  .filter(r => r.length >= 15);
+  .filter(r => r.length >= 14);
 """
 
 
@@ -105,8 +112,8 @@ def _wait_table_stable(driver, timeout: float = 15.0, settle: int = 2) -> None:
     raise SystemExit("等待牌谱屋表格渲染超时——可能被风控或页面结构变化")
 
 
-def fetch_room(driver, room: str) -> dict[str, dict]:
-    driver.get(URL)
+def fetch_room(driver, room: str, *, url: str = URL, columns: tuple[str, ...] = COLUMNS) -> dict[str, dict]:
+    driver.get(url)
     _wait_labels(driver)
     # execute_script 执行的是脚本本身，不是把一个箭头函数调用掉；
     # 参数只能通过 arguments[0] 取，写成 (name)=>{} 会静默返回 None。
@@ -136,7 +143,7 @@ def fetch_room(driver, room: str) -> dict[str, dict]:
         if not lvl:
             continue
         item: dict[str, object] = {}
-        for field, value in zip(COLUMNS[1:], row[1:]):
+        for field, value in zip(columns[1:], row[1:]):
             item[field] = _num(value, field)
         if item.get("avgRank") is None:
             continue
@@ -144,21 +151,28 @@ def fetch_room(driver, room: str) -> dict[str, dict]:
     return out
 
 
-def run(out: Path = WEB_DIR / "data" / "baseline.json") -> Path:
+def run(out: Path = WEB_DIR / "data" / "baseline.json", *, with_3p: bool = True) -> Path:
     driver = make_driver("baseline", headless=True, window=(1440, 1000), eager=False)
     rooms: dict[str, dict] = {}
+    rooms_3p: dict[str, dict] = {}
     try:
         for room in ROOMS:
-            rooms[room] = fetch_room(driver, room)
-            print(f"  {room}: {len(rooms[room])} 个段位", flush=True)
+            rooms[room] = fetch_room(driver, room, url=URL, columns=COLUMNS)
+            print(f"  4p {room}: {len(rooms[room])} 个段位", flush=True)
+        if with_3p:
+            for room in ROOMS:
+                rooms_3p[room] = fetch_room(driver, room, url=URL_3P, columns=COLUMNS_3P)
+                print(f"  3p {room}: {len(rooms_3p[room])} 个段位", flush=True)
     finally:
         close_quietly(driver)
 
     payload = {
         "source": URL,
+        "source3p": URL_3P,
         "fetchedAt": datetime.now().isoformat(timespec="seconds"),
-        "scope": "四麻南场 · 牌谱屋 DATA 页的段位聚合值，非个人数据",
+        "scope": "四麻与三麻南场 · 牌谱屋 DATA 页的段位聚合值，非个人数据",
         "rooms": rooms,
+        "rooms3p": rooms_3p,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")

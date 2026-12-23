@@ -458,3 +458,39 @@ def test_prior_reach_does_not_count_as_chased():
     got = reports.derive(doc)
     assert got["reach_chased"] == 0
     assert got["reach_chase"] == 1
+
+
+def test_oya_vs_ko_detail_counts():
+    """亲家（oya == seat）小局与和铳点数正确累计，子家不计入 oya_*。"""
+    doc = _log(
+        {"type": "start_kyoku", "oya": 0, "honba": 0},
+        {"type": "hora", "actor": 0, "target": 1, "deltas": [12000, -12000, 0, 0]},
+        {"type": "end_kyoku"},
+        {"type": "start_kyoku", "oya": 0, "honba": 1},
+        {"type": "hora", "actor": 2, "target": 0, "deltas": [-5200, 0, 5200, 0]},
+        {"type": "end_kyoku"},
+        {"type": "start_kyoku", "oya": 1, "honba": 0},
+        {"type": "hora", "actor": 0, "target": 2, "deltas": [8000, 0, -8000, 0]},
+        {"type": "end_kyoku"},
+    )
+    got = reports.derive(doc)
+    assert got["oya_kyokus"] == 2
+    assert got["oya_agari"] == 1
+    assert got["oya_houjuu"] == 1
+    assert got["oya_win_pts"] == 12000
+    assert got["oya_deal_pts"] == 5200
+
+
+def test_reports_upgrade_header_preserves_old_rows(tmp_path):
+    """缺可选庄/闲列的老表应原地升级表头并保留已有 uuid，不触发整表删除。"""
+    old_fields = [f for f in reports.FIELDS if f not in reports._OPTIONAL_FIELDS]
+    p = tmp_path / "mortal_stats.csv"
+    row = {f: "0" for f in old_fields}
+    row["uuid"] = "u-old"
+    p.write_text(",".join(old_fields) + "\n" + ",".join(row[f] for f in old_fields) + "\n", encoding="utf-8")
+
+    assert reports.done_uuids(p) == {"u-old"}
+    assert reports.upgrade_header(p) is True
+    loaded = reports.read_csv(p)
+    assert len(loaded) == 1 and loaded[0]["uuid"] == "u-old"
+    assert "oya_kyokus" in loaded[0]

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -88,7 +89,17 @@ DETAIL_FIELDS = [
     "ura_win",              # 能判定里宝的立直和了局数（与 reach_agari 交叉验证）
     "ura_hit",              # 其中里宝牌命中手的局数
     "max_honba",            # 本场数最大值（连庄强度）
+    "oya_kyokus",           # 亲家（庄家）小局数
+    "oya_agari",            # 亲家和了次数
+    "oya_houjuu",           # 亲家放铳小局数
+    "oya_win_pts",          # 亲家和了点数合计
+    "oya_deal_pts",         # 亲家放铳失点合计
 ]
+
+# 可选增强列：mjai 静态 JSON 约 15 天后会过期 404，绝不能因新增可选列而删除已有历史行
+_OPTIONAL_FIELDS = {
+    "oya_kyokus", "oya_agari", "oya_houjuu", "oya_win_pts", "oya_deal_pts",
+}
 
 FIELDS = BASE_FIELDS + DETAIL_FIELDS
 
@@ -206,9 +217,10 @@ def derive_detail(doc: dict) -> dict:
     # 当前小局的状态；每次 start_kyoku 重置
     st: dict = {}
 
-    def new_kyoku(honba: int) -> dict:
+    def new_kyoku(honba: int, is_oya: bool) -> dict:
         return {
             "honba": honba,
+            "is_oya": is_oya,
             "reach_by": set(),       # 已立直成立的座位
             "self_reach": False,
             "self_reach_declared": False,  # 本人已宣告立直但尚未 reach_accepted
@@ -226,11 +238,15 @@ def derive_detail(doc: dict) -> dict:
         if not st or st["ended"]:
             return
         st["ended"] = True
+        if st["is_oya"]:
+            out["oya_kyokus"] += 1
         # 立直巡目与放铳局数/对象分类均在局末只结算一次。
         if st["self_reach"]:
             out["reach_junme_sum"] += st["self_reach_junme"]
         if st["houjuu_kind"] > 0:
             out["houjuu_hands"] += 1
+            if st["is_oya"]:
+                out["oya_houjuu"] += 1
             if st["houjuu_kind"] == 3:
                 out["houjuu_to_reach"] += 1
             elif st["houjuu_kind"] == 2:
@@ -241,7 +257,7 @@ def derive_detail(doc: dict) -> dict:
         if kind == "start_kyoku":
             flush_kyoku()
             honba = int(event.get("honba") or 0)
-            st = new_kyoku(honba)
+            st = new_kyoku(honba, event.get("oya") == seat)
             out["max_honba"] = max(out["max_honba"], honba)
             continue
         if not st:
@@ -284,6 +300,9 @@ def derive_detail(doc: dict) -> dict:
             mine = deltas[seat] if len(deltas) == 4 else 0
             if actor == seat:
                 out["agari_junme_sum"] += st.get("tsumo", 0)
+                if st["is_oya"]:
+                    out["oya_agari"] += 1
+                    out["oya_win_pts"] += max(0, mine)
                 if st["self_reach"]:
                     out["reach_agari"] += 1
                     out["reach_income"] += mine
@@ -293,6 +312,8 @@ def derive_detail(doc: dict) -> dict:
                 if st["self_furo"]:
                     out["furo_agari"] += 1
             elif target == seat:
+                if st["is_oya"]:
+                    out["oya_deal_pts"] += abs(mine)
                 if st["self_reach"]:
                     out["reach_expense"] += abs(mine)
                 if not st["self_houjuu"]:
@@ -420,18 +441,38 @@ def read_csv(path: Path) -> list[dict]:
         return [row for row in csv.DictReader(handle) if row.get("uuid")]
 
 
+def upgrade_header(path: Path) -> bool:
+    """若已有 CSV 缺少可选增强列，原子重写表头并保留全部历史行。"""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        header = list(reader.fieldnames or [])
+        if set(FIELDS).issubset(set(header)):
+            return False
+        rows = list(reader)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FIELDS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(tmp, path)
+    return True
+
+
 def done_uuids(path: Path) -> set[str]:
     rows = read_csv(path)
-    # 旧版 CSV 缺新列时全部重取：追加写会让新旧 schema 混在一个文件里，
-    # 新列整列读出来是空字符串，比没有这一列更难查。
-    if rows and any(set(FIELDS) - set(row) for row in rows):
+    required = set(FIELDS) - _OPTIONAL_FIELDS
+    # 仅在缺少核心列时重取；缺可选增强列（如庄/闲拆分）保留历史行不误删 404 过期局。
+    if rows and any(required - set(row) for row in rows):
         return set()
     return {row["uuid"] for row in rows}
 
 
 def append_rows(path: Path, rows: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    new_file = not path.exists()
+    upgrade_header(path)
+    new_file = not path.exists() or path.stat().st_size == 0
     with path.open("a", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=FIELDS, extrasaction="ignore")
         if new_file:

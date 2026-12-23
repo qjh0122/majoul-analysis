@@ -667,6 +667,40 @@ html, body {
 }
 .review-more:hover { background: var(--surface-2, #f5f4ef); }
 
+/* ---------- 复盘：盲测练习 ---------- */
+.quiz-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 8px 11px; border-radius: var(--radius);
+  background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; color: var(--text-2);
+}
+.quiz-bar-actions { display: inline-flex; gap: 6px; }
+.tile-btn { appearance: none; border: 0; background: transparent; padding: 0; cursor: pointer; }
+.tile.is-clickable { transition: transform .12s ease, border-color .12s ease; }
+.tile-btn:hover .tile.is-clickable { transform: translateY(-3px); border-color: var(--accent); }
+.quiz-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.quiz-act-btn {
+  appearance: none; padding: 5px 12px; border-radius: 6px;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text); font: inherit; font-size: 12px; cursor: pointer;
+}
+.quiz-act-btn:hover { border-color: var(--accent); color: var(--accent); }
+.quiz-prompt { font-size: 12px; color: var(--text-3); margin-top: 6px; }
+.quiz-verdict {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 7px; margin-top: 8px; font-size: 12px;
+}
+.quiz-verdict.is-ok { background: var(--green-soft); color: var(--green); }
+.quiz-verdict.is-err { background: var(--red-soft); color: var(--red); }
+.quiz-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; margin-top: 8px; font-size: 11.5px;
+}
+.quiz-next {
+  appearance: none; border: 0; background: var(--accent); color: #fff;
+  padding: 5px 14px; border-radius: 6px; font: inherit; font-size: 12px; cursor: pointer;
+}
+.quiz-next:hover { filter: brightness(0.95); }
+
 /* ---------- 总览牌风与短板摘要条 ---------- */
 .style-strip {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;

@@ -32,6 +32,7 @@ FIELDS_STATS = [
     "agari_reach", "agari_furo", "houjuu_hands", "houjuu_reach", "houjuu_furo", "houjuu_to_reach",
     "houjuu_to_furo", "furo_agari", "furo_houjuu", "furo_ryukyoku", "bombed", "bombed_pts",
     "ura_win", "ura_hit", "max_honba",
+    "oya_kyokus", "oya_agari", "oya_houjuu", "oya_win_pts", "oya_deal_pts",
 ]
 FIELDS_DECISIONS = [
     "uuid", "kyoku", "honba", "junme", "tehai", "actual", "expected",
@@ -150,6 +151,11 @@ def _fake_stats(rng: random.Random, rank: int, score: int) -> dict:
         "ura_win": reach_agari,
         "ura_hit": _pick(rng, reach_agari, 0.30),
         "max_honba": rng.choices([0, 1, 2, 3], weights=[0.50, 0.30, 0.15, 0.05])[0],
+        "oya_kyokus": (ok := max(1, round(kyokus * rng.uniform(0.22, 0.32)))),
+        "oya_agari": (oa := min(agari, _pick(rng, ok, 0.27))),
+        "oya_houjuu": (oh := min(houjuu, _pick(rng, ok, 0.13))),
+        "oya_win_pts": oa * rng.randint(7500, 11500),
+        "oya_deal_pts": oh * rng.randint(4500, 6800),
     }
 
 

@@ -6,7 +6,7 @@
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeSegments, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
 import { renderEffTrend, renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderSkillTrend, renderThreeRankChart, renderTrend } from "./charts.js";
-import { initTips, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderStyleStrip, renderTable, renderThree, renderThreeRank, threeRoomOf } from "./views.js";
+import { initTips, loadQuizStore, quizNormAction, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderStyleStrip, renderTable, renderThree, renderThreeRank, saveQuizStore, threeRoomOf } from "./views.js";
 
 // 三麻的逐局反推与牌谱屋聚合会差几百分（个别局的顺位/点数读取有偏差，逐局累积），
 // 后端生成数据集时按房间把残差摊到末段各局，使末点精确等于聚合值。前端按筛选
@@ -472,6 +472,7 @@ export function initFilters() {
     if (!btn) return;
     state.reviewMode = btn.dataset.rmode;
     state.reviewExpanded = false;
+    state.quizPick = null;
     renderDecisions(applyFilters());
   });
 
@@ -480,14 +481,56 @@ export function initFilters() {
     if (!btn) return;
     state.reviewKind = btn.dataset.rkind;
     state.reviewExpanded = false;
+    state.quizIdx = 0;
+    state.quizPick = null;
     renderDecisions(applyFilters());
   });
 
   on("decisionList", "click", (e) => {
-    const btn = e.target.closest("[data-review-expand]");
-    if (!btn) return;
-    state.reviewExpanded = !state.reviewExpanded;
-    renderDecisions(applyFilters());
+    const expandBtn = e.target.closest("[data-review-expand]");
+    if (expandBtn) {
+      state.reviewExpanded = !state.reviewExpanded;
+      renderDecisions(applyFilters());
+      return;
+    }
+    const pickBtn = e.target.closest("[data-quiz-pick]");
+    if (pickBtn) {
+      const pick = pickBtn.dataset.quizPick;
+      const key = pickBtn.dataset.quizKey;
+      const exp = pickBtn.dataset.quizExp;
+      state.quizPick = pick;
+      const store = loadQuizStore();
+      store.total += 1;
+      if (quizNormAction(pick) === exp) {
+        store.right += 1;
+        delete store.wrong[key];
+      } else {
+        store.wrong[key] = true;
+      }
+      saveQuizStore(store);
+      renderDecisions(applyFilters());
+      return;
+    }
+    if (e.target.closest("[data-quiz-next]")) {
+      state.quizIdx += 1;
+      state.quizPick = null;
+      renderDecisions(applyFilters());
+      return;
+    }
+    if (e.target.closest("[data-quiz-wrong-only]")) {
+      state.quizOnlyWrong = !state.quizOnlyWrong;
+      state.quizIdx = 0;
+      state.quizPick = null;
+      renderDecisions(applyFilters());
+      return;
+    }
+    if (e.target.closest("[data-quiz-reset]")) {
+      saveQuizStore({ wrong: {}, right: 0, total: 0 });
+      state.quizOnlyWrong = false;
+      state.quizIdx = 0;
+      state.quizPick = null;
+      renderDecisions(applyFilters());
+    }
   });
 
   on("skillTabs", "click", (e) => {

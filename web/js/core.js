@@ -28,9 +28,12 @@ export const state = {
   window: 20,
   search: "",
   decisionUuid: "",
-  reviewMode: "global", // global（全局恶手榜） / game（按对局）
+  reviewMode: "global", // global（全局恶手榜） / game（按对局） / quiz（盲测练习）
   reviewKind: "all",    // all / heqie / furo / riichi / defense
   reviewExpanded: false, // 全局恶手榜默认展示前 10 条，点按钮展开至 Top 30
+  quizIdx: 0,
+  quizOnlyWrong: false,
+  quizPick: null,
   skillTab: "profile",  // profile（四维画像） / trend（50 局滑动一致率走势）
 };
 
@@ -355,6 +358,34 @@ export function effTotals(rows) {
     uraWin: sum("uraWin"),
     uraHit: sum("uraHit"),
     maxHonba: withStats.reduce((m, g) => Math.max(m, g.maxHonba || 0), 0),
+    // 亲/子拆分仅对含 oyaKyokus 的对局统计，避免未回填老局污染子家分母
+    ...(() => {
+      const oyaRows = withStats.filter((g) => (g.oyaKyokus || 0) > 0);
+      const oSum = (k) => oyaRows.reduce((a, g) => a + (g[k] || 0), 0);
+      const oyaKyokus = oSum("oyaKyokus");
+      const oyaAgari = oSum("oyaAgari");
+      const oyaHoujuu = oSum("oyaHoujuu");
+      const oyaWinPts = oSum("oyaWinPts");
+      const oyaDealPts = oSum("oyaDealPts");
+      const totalK = oSum("kyoku");
+      const totalA = oSum("agari");
+      const totalH = oyaRows.reduce((a, g) => a + (g.houjuuHands ?? g.houjuu ?? 0), 0);
+      const totalW = oSum("winPts");
+      const totalD = oSum("dealPts");
+      return {
+        oyaGames: oyaRows.length,
+        oyaKyokus,
+        oyaAgari,
+        oyaHoujuu,
+        oyaWinPts,
+        oyaDealPts,
+        koKyokus: Math.max(0, totalK - oyaKyokus),
+        koAgari: Math.max(0, totalA - oyaAgari),
+        koHoujuu: Math.max(0, totalH - oyaHoujuu),
+        koWinPts: Math.max(0, totalW - oyaWinPts),
+        koDealPts: Math.max(0, totalD - oyaDealPts),
+      };
+    })(),
   };
 }
 

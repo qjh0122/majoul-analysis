@@ -256,6 +256,7 @@
           <div class="sub-tabs" id="reviewTabs">
             <button class="sub-tab is-active" type="button" data-rmode="global">全局恶手榜</button>
             <button class="sub-tab" type="button" data-rmode="game">按对局查看</button>
+            <button class="sub-tab" type="button" data-rmode="quiz">盲测练习</button>
           </div>
           <div class="filter-group" id="reviewKindFilter">
             <button class="chip is-active" type="button" data-rkind="all">全部</button>
@@ -362,6 +363,17 @@
         </div>
         <div class="sub-tabs" id="threeTabs"></div>
         <div class="summary efficiency detail-stats" id="threePanels"></div>
+      </div>
+      <div class="card" id="threeBaselineCard" hidden>
+        <div class="card-head">
+          <h2>段位基准对照</h2>
+          <span class="hint"><span class="tip"><span>三麻段位基准</span><button class="tip-mark" type="button" aria-label="查看三麻段位基准的口径说明" aria-expanded="false">?</button><span class="tip-body">来自牌谱屋三麻 DATA 页同房间同段位聚合值，<b>不是本人测量，也不是排名</b>。三麻基准仅含南场（三金南 / 三玉南 / 三王座南）；选「全部」时按主战南场房间对照。</span></span> <span id="threeBaselineHint"></span></span>
+        </div>
+        <table class="baseline-table">
+          <thead><tr><th>指标</th><th>本人</th><th>同段位基准</th><th>差值</th></tr></thead>
+          <tbody id="threeBaselineBody"></tbody>
+        </table>
+        <p class="note" id="threeBaselineNote"></p>
       </div>
       <div class="card">
         <div class="card-head">
