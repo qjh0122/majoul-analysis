@@ -273,6 +273,21 @@ def _segments(games: list[dict]) -> list[dict]:
     return out
 
 
+def _pick_default_room(rooms: dict[str, dict], games: list[dict]) -> str:
+    """优先取最近一局所在的南场房间（升段后旧房间历史总场次可能仍比新房间多），无清单时按总场次兜底。"""
+    if games:
+        ordered = sorted(games, key=lambda g: g.get("startTime") or "", reverse=True)
+        for g in ordered:
+            r = g.get("room")
+            if r in rooms and not str(r).endswith(" East"):
+                return r
+        for g in ordered:
+            r = g.get("room")
+            if r in rooms:
+                return r
+    return max(rooms.items(), key=lambda kv: kv[1]["count"])[0]
+
+
 def _align_tail(
     segments: list[dict],
     target: float | None,
@@ -353,7 +368,7 @@ def build(
         seg.pop("_uuids", None)
 
     total = sum(r["count"] for r in rooms.values())
-    default = max(rooms.items(), key=lambda kv: kv[1]["count"])[0]
+    default = _pick_default_room(rooms, games)
     latest = segments[-1] if segments else None
     baseline = None
     bl_path = WEB_DIR / "data" / "baseline.json"

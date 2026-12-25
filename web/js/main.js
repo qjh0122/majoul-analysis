@@ -6,7 +6,7 @@
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeSegments, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
 import { renderEffTrend, renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderSkillTrend, renderThreeRankChart, renderTrend } from "./charts.js";
-import { initTips, loadQuizStore, quizNormAction, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderStyleStrip, renderTable, renderThree, renderThreeRank, saveQuizStore, threeRoomOf } from "./views.js";
+import { initTips, loadQuizStore, quizNormAction, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderStyleStrip, renderTable, renderThree, renderThreeRank, saveQuizStore, threeDefaultRoom, threeRoomOf } from "./views.js";
 
 // 三麻的逐局反推与牌谱屋聚合会差几百分（个别局的顺位/点数读取有偏差，逐局累积），
 // 后端生成数据集时按房间把残差摊到末段各局，使末点精确等于聚合值。前端按筛选
@@ -184,6 +184,20 @@ export function refreshCharts() {
 let roomHost = null;
 let timeMenuBound = false;
 let drawerEscBound = false;
+let quizKeyBound = false;
+
+function clearQuizAnswer() {
+  state.quizPick = null;
+  state.quizKey = null;
+  state.quizTileIdx = null;
+}
+
+function advanceQuizNext() {
+  const removed = state.quizOnlyWrong && state.quizKey && !loadQuizStore().wrong[state.quizKey];
+  if (!removed) state.quizIdx += 1;
+  clearQuizAnswer();
+  renderDecisions(applyFilters());
+}
 
 // 数据集只抓了南场（SAPK 模式 9/12/16），所以房间标签统一带「南」。
 // 将来把东场（8/11/15）也抓进来时，这里要改成按每局的 mode 取标签，
@@ -472,8 +486,7 @@ export function initFilters() {
     if (!btn) return;
     state.reviewMode = btn.dataset.rmode;
     state.reviewExpanded = false;
-    state.quizPick = null;
-    state.quizKey = null;
+    clearQuizAnswer();
     renderDecisions(applyFilters());
   });
 
@@ -483,8 +496,7 @@ export function initFilters() {
     state.reviewKind = btn.dataset.rkind;
     state.reviewExpanded = false;
     state.quizIdx = 0;
-    state.quizPick = null;
-    state.quizKey = null;
+    clearQuizAnswer();
     renderDecisions(applyFilters());
   });
 
@@ -502,6 +514,7 @@ export function initFilters() {
       const exp = pickBtn.dataset.quizExp;
       state.quizPick = pick;
       state.quizKey = key;
+      state.quizTileIdx = pickBtn.dataset.quizTidx != null ? Number(pickBtn.dataset.quizTidx) : null;
       const store = loadQuizStore();
       store.total += 1;
       if (quizNormAction(pick) === exp) {
@@ -515,18 +528,13 @@ export function initFilters() {
       return;
     }
     if (e.target.closest("[data-quiz-next]")) {
-      const removed = state.quizOnlyWrong && state.quizKey && !loadQuizStore().wrong[state.quizKey];
-      if (!removed) state.quizIdx += 1;
-      state.quizPick = null;
-      state.quizKey = null;
-      renderDecisions(applyFilters());
+      advanceQuizNext();
       return;
     }
     if (e.target.closest("[data-quiz-wrong-only]")) {
       state.quizOnlyWrong = !state.quizOnlyWrong;
       state.quizIdx = 0;
-      state.quizPick = null;
-      state.quizKey = null;
+      clearQuizAnswer();
       renderDecisions(applyFilters());
       return;
     }
@@ -534,8 +542,7 @@ export function initFilters() {
       saveQuizStore({ wrong: {}, right: 0, total: 0 });
       state.quizOnlyWrong = false;
       state.quizIdx = 0;
-      state.quizPick = null;
-      state.quizKey = null;
+      clearQuizAnswer();
       renderDecisions(applyFilters());
     }
   });
@@ -590,6 +597,20 @@ export function initFilters() {
       if (e.key === "Escape" && drawer?.classList.contains("is-open")) closeDrawer();
     });
   }
+  if (!quizKeyBound) {
+    quizKeyBound = true;
+    document.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      if (state.variant !== "4p" || state.view !== "review" || state.reviewMode !== "quiz") return;
+      if (state.quizPick === null || drawer?.classList.contains("is-open")) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight") {
+        e.preventDefault();
+        advanceQuizNext();
+      }
+    });
+  }
 
   let resizeTimer = 0;
   window.onresize = () => {
@@ -626,9 +647,14 @@ export function applyDataset(data) {
   state.rooms = data.rooms || {};
   state.variant = data.variant || "4p";
   state.decisionUuid = "";
+  state.reviewKind = "all";
+  state.reviewExpanded = false;
+  state.quizIdx = 0;
+  state.quizOnlyWrong = false;
+  clearQuizAnswer();
 
   const three = state.variant === "3p";
-  const mainThree = three ? (data.rooms?.[data.defaultRoom] || {}) : null;
+  const mainThree = three ? (data.rooms?.[threeDefaultRoom(data)] || {}) : null;
 
   let mainRoom = "";
   if (three) {
@@ -668,6 +694,7 @@ export function resetFilters({ rerender = true } = {}) {
     ratingMin: "",
   };
   state.search = "";
+  clearQuizAnswer();
   document.getElementById("rankFilter").value = "";
   document.getElementById("ratingFilter").value = "";
   document.getElementById("onlyAnalyzed").checked = false;

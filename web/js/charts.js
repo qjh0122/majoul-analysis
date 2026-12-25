@@ -1715,8 +1715,13 @@ export function renderSkillTrend(rows) {
       charts.chartSkillTrend.dispose();
       delete charts.chartSkillTrend;
     }
-    host.innerHTML = `<div class="empty">样本不足 ${SKILL_TREND_MIN_GAMES} 局（当前 ${usable.length} 局），暂不出四维走势</div>`;
-    if (note) note.textContent = `需要 ≥ ${SKILL_TREND_MIN_GAMES} 局带四维画像的对局`;
+    if (!usable.length && rows.length > 0) {
+      host.innerHTML = `<div class="empty">暂无四维决策画像（旧版数据集未包含四维统计）</div>`;
+      if (note) note.textContent = "仅未过期的近期报告可通过 decisions --refresh 补齐";
+    } else {
+      host.innerHTML = `<div class="empty">样本不足 ${SKILL_TREND_MIN_GAMES} 局（当前 ${usable.length} 局），暂不出四维走势</div>`;
+      if (note) note.textContent = `需要 ≥ ${SKILL_TREND_MIN_GAMES} 局带四维画像的对局`;
+    }
     return;
   }
 

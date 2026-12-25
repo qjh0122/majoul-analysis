@@ -169,3 +169,21 @@ def test_tail_alignment_updates_game_dan_scores() -> None:
     three._align_tail(segments, 1800, games=games)
     by_id = {g["uuid"]: g["danScore"] for g in games}
     assert by_id == {"u1": 1166.7, "u2": 1353.3, "u3": 1800.0}
+
+
+def test_pick_default_room_prefers_latest_south_room_over_historical_count() -> None:
+    """升段后旧房间（Gold 117 局）历史总场次仍多于当前主场（Jade 116 局）时，应选最近在打的南场房间。"""
+    from majoul import three
+
+    rooms = {
+        "Gold East": {"count": 9},
+        "Gold": {"count": 117},
+        "Jade": {"count": 116},
+    }
+    games = [
+        {"room": "Gold East", "startTime": "2026-12-23 19:00:00"},
+        {"room": "Jade", "startTime": "2026-12-23 18:15:00"},
+        {"room": "Gold", "startTime": "2026-12-10 20:00:00"},
+    ]
+    assert three._pick_default_room(rooms, games) == "Jade"
+    assert three._pick_default_room(rooms, []) == "Gold"

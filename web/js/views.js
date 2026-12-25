@@ -867,7 +867,7 @@ export function renderSkillProfile(rows) {
   const sumD = Object.values(totals).reduce((a, c) => a + c[0], 0);
   if (hint) hint.textContent = sumD ? `${gamesWithSkills} 局 · ${fmt.int(sumD)} 次决策` : "";
   if (!sumD) {
-    host.innerHTML = `<div class="empty">暂无四维决策画像，运行 python -m majoul decisions --refresh 可免费回填。</div>`;
+    host.innerHTML = `<div class="empty">暂无四维决策画像（仅未过期的近期报告可通过 python -m majoul decisions --refresh 免费回填）。</div>`;
     return;
   }
 
@@ -893,7 +893,7 @@ export function renderSkillProfile(rows) {
     const sub = d
       ? `均 Q 损 ${avgLoss.toFixed(3)} · ${fmt.int(d)} 次` + (k === worstKey ? " · 短板" : "")
       : "无样本";
-    return `<div class="sum-item skill-item${k === worstKey ? " is-weak" : ""}" data-skill-jump="${k}" title="点击直达全局恶手榜（${label}）">` +
+    return `<div class="sum-item skill-item${k === worstKey ? " is-weak" : ""}" data-skill-jump="${k}">` +
       `<span>${tip(label, desc)}</span>` +
       `<b class="${cls}">${fmt.pct(rate)}</b>` +
       `<em class="eff-sub">${sub}${d ? ' · <span class="skill-go">看恶手 →</span>' : ""}</em>` +
@@ -1058,25 +1058,34 @@ function renderContextBar(d) {
   return parts.length ? `<div class="dec-ctx">${parts.join('<span class="ctx-sep">·</span>')}</div>` : "";
 }
 
-function renderTiles(tehai, actualText, expectedText) {
+function renderTiles(tehai, actualText, expectedText, { quizMode = false, pickIdx = null } = {}) {
   const raw = String(tehai || "").trim().split(/\s+/).filter(Boolean);
   if (!raw.length) return `<div class="dec-hand">手牌 -</div>`;
   const actTile = parseDiscardTile(actualText);
   const expTile = parseDiscardTile(expectedText);
-  let actUsed = false;
-  let expUsed = false;
+  const sameHit = quizMode && quizNormAction(actualText) === quizNormAction(expectedText);
+
+  let actIdx = -1;
+  let expIdx = -1;
+  if (sameHit) {
+    if (expTile) {
+      expIdx = pickIdx != null && raw[pickIdx] === expTile ? pickIdx : raw.indexOf(expTile);
+    }
+  } else {
+    if (actTile) {
+      actIdx = quizMode && pickIdx != null && raw[pickIdx] === actTile ? pickIdx : raw.indexOf(actTile);
+    }
+    if (expTile) {
+      expIdx = raw.findIndex((c, idx) => c === expTile && idx !== actIdx);
+      if (expIdx === -1) expIdx = raw.indexOf(expTile);
+    }
+  }
 
   const html = raw
-    .map((code) => {
+    .map((code, idx) => {
       const extra = [];
-      if (actTile && !actUsed && code === actTile) {
-        extra.push("is-actual");
-        actUsed = true;
-      }
-      if (expTile && !expUsed && code === expTile) {
-        extra.push("is-expected");
-        expUsed = true;
-      }
+      if (idx === actIdx) extra.push("is-actual");
+      if (idx === expIdx) extra.push("is-expected");
       return renderTileSpan(code, extra);
     })
     .join("");
@@ -1085,9 +1094,14 @@ function renderTiles(tehai, actualText, expectedText) {
 
 const QUIZ_STORAGE_KEY = "majoul.quiz.v1";
 
+function quizStorageKey() {
+  const scope = state.dataset?.player?.sapkId || state.datasetFile || "default";
+  return `${QUIZ_STORAGE_KEY}:${scope}`;
+}
+
 export function loadQuizStore() {
   try {
-    const raw = JSON.parse(localStorage.getItem(QUIZ_STORAGE_KEY) || "{}");
+    const raw = JSON.parse(localStorage.getItem(quizStorageKey()) || "{}");
     return {
       wrong: raw && typeof raw.wrong === "object" && raw.wrong ? raw.wrong : {},
       right: Number(raw?.right) || 0,
@@ -1100,7 +1114,7 @@ export function loadQuizStore() {
 
 export function saveQuizStore(store) {
   try {
-    localStorage.setItem(QUIZ_STORAGE_KEY, JSON.stringify(store));
+    localStorage.setItem(quizStorageKey(), JSON.stringify(store));
   } catch {
     // 隐私模式忽略
   }
@@ -1155,16 +1169,17 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
   const expNorm = quizNormAction(d.expected);
   const pickNorm = answered ? quizNormAction(state.quizPick) : "";
   const isOk = answered && pickNorm === expNorm;
-  const kLbl = KIND_LABEL[d.kind] || "何切";
+  const kLbl = KIND_LABEL[d.kind] || "";
+  const kBadge = kLbl ? `<span class="dec-kind">${kLbl}</span>` : "";
 
-  // 渲染手牌：未作答时可点击且不标红绿框；作答后揭晓「你的选择(红) vs 推荐(绿)」
+  // 渲染手牌：未作答时可点击且不标红绿框；作答后答对只标绿框、答错标红(选)绿(荐)并精确命中点击下标
   const tilesHtml = answered
-    ? renderTiles(d.tehai, state.quizPick, d.expected)
+    ? renderTiles(d.tehai, state.quizPick, d.expected, { quizMode: true, pickIdx: state.quizTileIdx })
     : `<div class="tile-row">${String(d.tehai || "")
         .trim()
         .split(/\s+/)
         .filter(Boolean)
-        .map((code) => `<button type="button" class="tile-btn" data-quiz-pick="打 ${code}" data-quiz-key="${key}" data-quiz-exp="${expNorm}">${renderTileSpan(code, ["is-clickable"])}</button>`)
+        .map((code, tIdx) => `<button type="button" class="tile-btn" data-quiz-pick="打 ${code}" data-quiz-tidx="${tIdx}" data-quiz-key="${key}" data-quiz-exp="${expNorm}">${renderTileSpan(code, ["is-clickable"])}</button>`)
         .join("")}</div>`;
 
   // 若推荐或实战包含非打牌动作（立直 / 碰 / 吃 / 过 / 和了等），补充对应动作按钮
@@ -1197,7 +1212,7 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
         <span class="dim">${fmt.date(g.startTime)} · ${roomName(g)} · ${g.rank}位${
           g.reportUrl ? ` · <a href="${g.reportUrl}" target="_blank" rel="noreferrer">查看完整报告</a>` : ""
         }</span>
-        <button type="button" class="quiz-next" data-quiz-next="1">下一题 →</button>
+        <button type="button" class="quiz-next" data-quiz-next="1" title="快捷键：空格 / 回车 / →">下一题 →</button>
       </div>`
     : `<div class="quiz-prompt">请点击上方手牌${nonDiscard.length ? "或下方动作按钮" : ""}选择你的打法</div>`;
 
@@ -1206,7 +1221,7 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
     `<div class="decision-row quiz-card">
       <div class="dec-head">
         <b>第 ${idx + 1} / ${pool.length} 题 · ${kyokuName(d.kyoku, d.honba)} · 第 ${d.junme} 巡</b>
-        <span class="dec-badges"><span class="dec-kind">${kLbl}</span><span>向听 ${d.shanten ?? "-"}</span></span>
+        <span class="dec-badges">${kBadge}<span>向听 ${d.shanten ?? "-"}</span></span>
       </div>
       ${renderContextBar(d)}
       ${tilesHtml}
@@ -1255,7 +1270,7 @@ export function renderDecisions(rows) {
     return `${["东", "南", "西", "北"][Math.floor(v / 4)]}${(v % 4) + 1}局${h ? ` · ${h}本场` : ""}`;
   };
 
-  const kindOk = (d) => state.reviewKind === "all" || (d.kind || "heqie") === state.reviewKind;
+  const kindOk = (d) => state.reviewKind === "all" || d.kind === state.reviewKind;
 
   if (state.reviewMode === "quiz") {
     if (picker) picker.hidden = true;
@@ -1264,7 +1279,8 @@ export function renderDecisions(rows) {
   }
 
   const cardHtml = (d, game = null) => {
-    const kLbl = KIND_LABEL[d.kind] || "何切";
+    const kLbl = KIND_LABEL[d.kind] || "";
+    const kBadge = kLbl ? `<span class="dec-kind">${kLbl}</span>` : "";
     const qTxt = d.qLoss != null ? `<span class="dec-qloss">Q 损 −${Number(d.qLoss).toFixed(3)}</span>` : "";
     const gMeta = game
       ? `<span class="dim">${fmt.date(game.startTime)} · ${roomName(game)} · ${game.rank}位</span>` +
@@ -1273,7 +1289,7 @@ export function renderDecisions(rows) {
     return `<div class="decision-row">
       <div class="dec-head">
         <b>${kyokuName(d.kyoku, d.honba)} · 第 ${d.junme} 巡</b>
-        <span class="dec-badges"><span class="dec-kind">${kLbl}</span>${qTxt}<span>向听 ${d.shanten ?? "-"} · 把握 ${d.confidence === null ? "-" : fmt.pct(d.confidence * 100, 1)}</span></span>
+        <span class="dec-badges">${kBadge}${qTxt}<span>向听 ${d.shanten ?? "-"} · 把握 ${d.confidence === null ? "-" : fmt.pct(d.confidence * 100, 1)}</span></span>
       </div>
       ${gMeta ? `<div class="dec-meta">${gMeta}</div>` : ""}
       ${renderContextBar(d)}
@@ -1558,9 +1574,22 @@ export function renderCurrentSegment(rows, opts = {}) {
 // 卡片顺序与四麻一致；缺数据的卡（滚动均位、最近对局、段位分走势、基准对照）
 // 直接不出现，而不是留一张写着「不可用」的空卡。
 
+export function threeDefaultRoom(data) {
+  const rooms = data?.rooms || {};
+  const games = data?.games || [];
+  if (games.length) {
+    const ordered = [...games].sort((a, b) => (a.startTime < b.startTime ? 1 : a.startTime > b.startTime ? -1 : 0));
+    const south = ordered.find((g) => rooms[g.room] && !String(g.room).endsWith(" East"));
+    if (south) return south.room;
+    const any = ordered.find((g) => rooms[g.room]);
+    if (any) return any.room;
+  }
+  return data?.defaultRoom || Object.keys(rooms)[0] || "";
+}
+
 export function threeRoomOf(data, room) {
   if (!room) return threeAll(data);
-  return data?.rooms?.[room] || data?.rooms?.[data?.defaultRoom] || null;
+  return data?.rooms?.[room] || data?.rooms?.[threeDefaultRoom(data)] || null;
 }
 
 // 「全部」：两个房间合在一起看。顺位与平均顺位用逐局清单算（精确），
@@ -1882,7 +1911,7 @@ export function renderThreeBaseline(data, room) {
   if (!card || !tbody) return;
 
   const bl = data?.baseline;
-  const pickRoom = room || data?.defaultRoom || "";
+  const pickRoom = room || threeDefaultRoom(data);
   const baseRoomKey = pickRoom.replace(/ East$/, "");
   const t = data?.rooms?.[pickRoom] || data?.rooms?.[baseRoomKey] || null;
   const lvlId = t?.level?.id;

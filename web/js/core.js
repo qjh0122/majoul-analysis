@@ -35,6 +35,7 @@ export const state = {
   quizOnlyWrong: false,
   quizPick: null,
   quizKey: null,
+  quizTileIdx: null,
   skillTab: "profile",  // profile（四维画像） / trend（50 局滑动一致率走势）
 };
 

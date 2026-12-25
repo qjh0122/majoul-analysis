@@ -15,10 +15,9 @@ import argparse
 import csv
 import hashlib
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-
-from dataclasses import replace
 
 import numpy as np
 from scipy import stats
@@ -122,7 +121,7 @@ def load_decisions(data_dir: Path) -> dict[str, list[dict]]:
                 "expected": row.get("expected") or "",
                 "confidence": to_float(row.get("confidence")),
                 "qLoss": to_float(row.get("q_loss")),
-                "kind": row.get("kind") or "heqie",
+                "kind": (row.get("kind") or "").strip(),
                 "shanten": to_int(row.get("shanten")),
                 "dora": (row.get("dora") or "").strip(),
                 "jikaze": (row.get("jikaze") or "").strip(),
