@@ -72,7 +72,9 @@ def _prepare_sample_web() -> Path:
         (build_web / "data").mkdir(parents=True, exist_ok=True)
         shutil.copy2(baseline, build_web / "data" / "baseline.json")
 
-    settings = Settings.load(data_dir=build_sample, player_name="示例玩家", player_id=None)
+    settings = Settings.load(
+        data_dir=build_sample, player_name="示例玩家", player_id=None
+    )
     # Settings.load 在 player_id=None 时仍可能从 .env 读主号 ID，这里显式清空
     from dataclasses import replace
 
@@ -92,14 +94,20 @@ def _wait_ready(driver, timeout: float = 25.0) -> None:
 
 
 def _click_view(driver, view: str, wait: float = 1.0) -> None:
-    driver.execute_script(f"document.querySelector(`.nav-item[data-view='{view}']`).click()")
+    driver.execute_script(
+        f"document.querySelector(`.nav-item[data-view='{view}']`).click()"
+    )
     time.sleep(wait)
 
 
 def _snap_active(driver, out: Path) -> None:
     el = driver.find_element("css selector", ".view.is-active")
     # 动态撑高窗口以完整截取高视图，避免 headless 下截断底部
-    h = int(driver.execute_script("return Math.max(900, document.documentElement.scrollHeight + 80)"))
+    h = int(
+        driver.execute_script(
+            "return Math.max(900, document.documentElement.scrollHeight + 80)"
+        )
+    )
     driver.set_window_size(1280, min(h, 2400))
     time.sleep(0.4)
     el.screenshot(str(out))
@@ -116,7 +124,9 @@ def main() -> int:
         stderr=subprocess.DEVNULL,
     )
     time.sleep(1.2)
-    driver = make_driver("readme-shots", headless=True, eager=False, window=(1280, 1200))
+    driver = make_driver(
+        "readme-shots", headless=True, eager=False, window=(1280, 1200)
+    )
     disable_cache(driver)
     captured: list[str] = []
     try:
@@ -130,9 +140,13 @@ def main() -> int:
 
         # 2) 时间筛选菜单展开
         driver.set_window_size(1280, 900)
-        driver.execute_script("window.scrollTo(0, 0); document.getElementById('timeTrigger').click()")
+        driver.execute_script(
+            "window.scrollTo(0, 0); document.getElementById('timeTrigger').click()"
+        )
         time.sleep(0.4)
-        driver.find_element("css selector", "#timeMenu").screenshot(str(DOCS_IMAGES / "filter-time.png"))
+        driver.find_element("css selector", "#timeMenu").screenshot(
+            str(DOCS_IMAGES / "filter-time.png")
+        )
         captured.append("filter-time.png")
         driver.execute_script("document.getElementById('timeTrigger').click()")
         time.sleep(0.3)
@@ -174,13 +188,24 @@ def main() -> int:
         driver.save_screenshot(str(DOCS_IMAGES / "small-sample.png"))
         captured.append("small-sample.png")
 
-        # 8) 手机端总览
+        # 8) 手机端总览（iPhone 17 Pro Max 逻辑视口 440×956，含灵动岛 59px 与底部安全区 34px）
         driver.execute_script("document.getElementById('resetBtn').click()")
         time.sleep(0.5)
-        driver.set_window_size(492, 752)
+        driver.execute_cdp_cmd(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 440, "height": 956, "deviceScaleFactor": 2, "mobile": True},
+        )
+        driver.execute_cdp_cmd("Emulation.setTouchEmulationEnabled", {"enabled": True})
+        driver.execute_script(
+            "document.documentElement.style.setProperty('--sat', '59px');"
+            "document.documentElement.style.setProperty('--sab', '34px');"
+            "window.scrollTo(0, 0); window.dispatchEvent(new Event('resize'));"
+        )
         time.sleep(0.8)
         driver.save_screenshot(str(DOCS_IMAGES / "report-mobile.png"))
         captured.append("report-mobile.png")
+        driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+        driver.execute_cdp_cmd("Emulation.setTouchEmulationEnabled", {"enabled": False})
     finally:
         close_quietly(driver)
         server.terminate()
@@ -190,8 +215,12 @@ def main() -> int:
         "sources": [p.relative_to(ROOT).as_posix() for p in ui_sources()],
         "images": sorted(captured),
     }
-    MANIFEST.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"已更新 {len(captured)} 张合成数据截图，uiHash={manifest['uiHash'][:12]} → {MANIFEST}")
+    MANIFEST.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    print(
+        f"已更新 {len(captured)} 张合成数据截图，uiHash={manifest['uiHash'][:12]} → {MANIFEST}"
+    )
     return 0
 
 

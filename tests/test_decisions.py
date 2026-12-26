@@ -241,10 +241,10 @@ def test_derive_classifies_four_skill_kinds_and_aggregates():
     kinds = [d["kind"] for d in got["deviations"]]
     assert kinds == ["furo", "riichi", "defense"]
     skills = {row[0]: tuple(row[1:]) for row in got["skills"]}
-    assert skills["heqie"] == (1, 1, 0.0)
-    assert skills["furo"] == (1, 0, 0.25)
-    assert skills["riichi"] == (1, 0, 0.4)
-    assert skills["defense"] == (1, 0, 0.7)
+    assert skills["heqie"] == (1, 1, 0.0, 0, 0, 0)
+    assert skills["furo"] == (1, 0, 0.25, 1, 0, 1)
+    assert skills["riichi"] == (1, 0, 0.4, 1, 0, 1)
+    assert skills["defense"] == (1, 0, 0.7, 1, 0, 0)
 
 
 def test_done_uuids_invalidates_old_schema(tmp_path):
@@ -340,3 +340,58 @@ def test_write_merged_preserves_expired_rows_and_noop_when_empty(tmp_path):
     assert rows["u-expired"]["actual"] == "打 1m"
     assert rows["u-live"]["actual"] == "打 3p"
     assert rows["u-live"]["dora"] == "9m"
+
+
+def test_derive_encodes_fuuros_candidates_tiles_left_furiten_and_skill_bias():
+    entry_furo_over = {
+        "is_equal": False,
+        "last_actor": 0,
+        "junme": 7,
+        "shanten": 0,
+        "tiles_left": 12,
+        "at_furiten": True,
+        "details": [
+            {"prob": 0.742, "q_value": 0.35, "action": {"type": "none"}},
+            {"prob": 0.185, "q_value": 0.24, "action": {"type": "pon", "pai": "P", "consumed": ["P", "P"]}},
+            {"prob": 0.073, "q_value": 0.10, "action": {"type": "daiminkan", "pai": "P", "consumed": ["P", "P", "P"]}},
+        ],
+        "actual": {"type": "pon", "pai": "P", "consumed": ["P", "P"]},
+        "expected": {"type": "none"},
+        "state": {
+            "tehai": ["2m", "3m", "4m", "6p"],
+            "fuuros": [
+                {"type": "chi", "target": 0, "pai": "6m", "consumed": ["5mr", "7m"]},
+                {"type": "ankan", "consumed": ["W", "W", "W", "W"]},
+                {"type": "kakan", "pai": "P", "previous_pon_pai": "P", "consumed": ["P", "P"]},
+            ],
+        },
+    }
+    entry_riichi_over = {
+        "is_equal": False,
+        "last_actor": 1,
+        "junme": 9,
+        "shanten": 0,
+        "tiles_left": 28,
+        "at_furiten": False,
+        "details": [
+            {"prob": 0.80, "q_value": 0.40, "action": {"type": "dahai", "pai": "6p"}},
+            {"prob": 0.20, "q_value": 0.15, "action": {"type": "reach"}},
+        ],
+        "actual": {"type": "reach"},
+        "expected": {"type": "dahai", "pai": "6p"},
+        "state": {"tehai": ["6p", "7p"], "fuuros": []},
+    }
+    got = decisions.derive(_doc(entry_furo_over, entry_riichi_over))
+    d0, d1 = got["deviations"]
+    assert d0["fuuros"] == "chi:*6m,5mr,7m;ankan:W,W,W,W;kakan:*P,*P,P,P"
+    assert d0["tiles_left"] == 12
+    assert d0["furiten"] == 1
+    assert d0["candidates"] == "过|74.2|0.000;碰 P|18.5|-0.110;大明杠 P|7.3|-0.250"
+    assert d1["furiten"] == 0
+    assert d1["tiles_left"] == 28
+
+    skills = {row[0]: tuple(row[1:]) for row in got["skills"]}
+    # entry_furo_over: q_loss = 0.35 - 0.24 = 0.11 (< 0.15 → blunders=0), actual=pon vs expected=none → over_act=1
+    assert skills["furo"] == (1, 0, 0.11, 0, 1, 0)
+    # entry_riichi_over: q_loss = 0.40 - 0.15 = 0.25 (>= 0.15 → blunders=1), actual=reach vs expected=dahai → over_act=1
+    assert skills["riichi"] == (1, 0, 0.25, 1, 1, 0)

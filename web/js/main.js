@@ -6,7 +6,7 @@
 
 import { DATA_URL, SMALL_SAMPLE, applyFilters, charts, computeSegments, computeStats, fmt, ratingDropped, roomName, state, timeLabel } from "./core.js";
 import { renderEffTrend, renderJunmeChart, renderMonthlyVolume, renderMrHist, renderRankChart, renderRankPoints, renderRankTrend, renderRankTrendNote, renderRatingBins, renderRatingHist, renderRoomChart, renderSkillTrend, renderThreeRankChart, renderTrend } from "./charts.js";
-import { initTips, loadQuizStore, quizNormAction, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderStyleStrip, renderTable, renderThree, renderThreeRank, saveQuizStore, threeDefaultRoom, threeRoomOf } from "./views.js";
+import { initTips, loadQuizStore, quizNormAction, renderBaseline, renderCurrentSegment, renderDecisions, renderDivergence, renderStats, renderKpis, renderProcessOutcome, renderRecent, renderSeatStats, renderSelfcheck, renderSkillProfile, renderStableLevel, renderStyleStrip, renderTable, renderThree, renderThreeBaseline, renderThreeRank, saveQuizStore, threeDefaultRoom, threeRoomOf } from "./views.js";
 
 // 三麻的逐局反推与牌谱屋聚合会差几百分（个别局的顺位/点数读取有偏差，逐局累积），
 // 后端生成数据集时按房间把残差摊到末段各局，使末点精确等于聚合值。前端按筛选
@@ -28,6 +28,9 @@ export function renderAll() {
   // 三麻没有逐局记录（牌谱屋的 records 接口要验证码），所有按局统计的卡片都不成立，
   // 只渲染聚合总览，其余视图在导航里就不出现
   if (state.variant === "3p") {
+    const emptyBanner = document.getElementById("emptyFilterBanner");
+    if (emptyBanner) emptyBanner.hidden = true;
+    syncMobileFilterBtn();
     // 三麻的逐局清单现在有了（crawl 从姊妹站点抓），所以走势与四麻走同一条路。
     // 段位页不看筛选（与四麻同一口径）：段位分是连续累积的历史，只截一段会画出
     // 「从某个分数突然开始」的假曲线。总览仍按房间筛选——那里的牌效率是聚合值。
@@ -39,7 +42,7 @@ export function renderAll() {
     // 末点对齐到牌谱屋的聚合值：「全部」时取最近一局所在房间的（段位分是账号唯一
     // 一套，最后一局在哪个房间，那个房间的聚合值就是当前分）
     const lastRoom = allRows.length
-      ? [...allRows].sort((a, b) => (a.startTime < b.startTime ? 1 : -1))[0].room
+      ? allRows.toSorted((a, b) => (a.startTime < b.startTime ? 1 : -1))[0].room
       : null;
     alignTail(
       segments,
@@ -77,6 +80,12 @@ export function renderAll() {
   const allRows = state.view === "rank" ? applyFilters({ all: true }) : null;
   const s = computeStats(rows);
   const dropped = ratingDropped();
+
+  const emptyBanner = document.getElementById("emptyFilterBanner");
+  if (emptyBanner) {
+    emptyBanner.hidden = !(state.variant !== "3p" && state.games.length > 0 && rows.length === 0);
+  }
+  syncMobileFilterBtn();
 
   document.getElementById("sampleBadge").innerHTML =
     `样本 <b>${s.n}</b> 局 · 已分析 <b>${s.analyzedCount}</b> 局` +
@@ -130,12 +139,108 @@ export function renderAll() {
 // 其余四个视图没有对应容器，applyNavForVariant 会把按钮藏掉。
 const THREE_VIEWS = { overview: "three", rank: "three-rank" };
 
-export function switchView(view) {
+export function switchView(view, { push = false } = {}) {
   state.view = view;
   const target = state.variant === "3p" ? THREE_VIEWS[view] || "three" : view;
-  document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("is-active", b.dataset.view === view));
+  document.querySelectorAll(".nav-item").forEach((b) => {
+    const active = b.dataset.view === view;
+    b.classList.toggle("is-active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === `view-${target}`));
   syncFilterControls();
+  if (push) writeHash(true);
+}
+
+let hashSyncLock = false;
+let hashListenerBound = false;
+let roomChartEventBound = false;
+
+function buildHash() {
+  const p = new URLSearchParams();
+  if (state.view && state.view !== "overview") p.set("view", state.view);
+  if (state.filters.room) p.set("room", state.filters.room);
+  const t = state.filters.time;
+  if (t.preset && t.preset !== "all") p.set("tp", t.preset);
+  if (t.preset === "custom" && t.from) p.set("from", t.from);
+  if (t.preset === "custom" && t.to) p.set("to", t.to);
+  if (state.filters.rank) p.set("rank", state.filters.rank);
+  if (state.filters.ratingMin) p.set("rmin", state.filters.ratingMin);
+  if (state.filters.onlyAnalyzed) p.set("oa", "1");
+  if (state.view === "review") {
+    if (state.reviewMode && state.reviewMode !== "global") p.set("rmode", state.reviewMode);
+    if (state.reviewKind && state.reviewKind !== "all") p.set("rkind", state.reviewKind);
+    if (state.reviewMode === "game" && state.decisionUuid) p.set("uuid", state.decisionUuid);
+  }
+  const s = p.toString();
+  return s ? `#${s}` : "";
+}
+
+function writeHash(push = false) {
+  if (hashSyncLock) return;
+  const next = buildHash();
+  if (location.hash === next) return;
+  try {
+    const url = `${location.pathname}${location.search}${next}`;
+    if (push) history.pushState(null, "", url);
+    else history.replaceState(null, "", url);
+  } catch {
+    // 某些严格沙盒下 history API 受限时忽略
+  }
+}
+
+function applyHash() {
+  const raw = location.hash.replace(/^#/, "");
+  const p = new URLSearchParams(raw);
+  const validViews = state.variant === "3p" ? ["overview", "rank"] : ["overview", "trend", "rank", "games", "review", "diag"];
+  const v = p.get("view");
+  const nextView = validViews.includes(v) ? v : "overview";
+
+  const f = state.filters;
+  f.room = p.get("room") || "";
+  const tp = p.get("tp") || "all";
+  f.time = { preset: tp, from: tp === "custom" ? p.get("from") || "" : "", to: tp === "custom" ? p.get("to") || "" : "" };
+  f.rank = p.get("rank") || "";
+  f.ratingMin = p.get("rmin") || "";
+  f.onlyAnalyzed = p.get("oa") === "1";
+
+  const rmode = p.get("rmode");
+  state.reviewMode = ["global", "game", "quiz"].includes(rmode) ? rmode : "global";
+  const rkind = p.get("rkind");
+  state.reviewKind = ["all", "heqie", "furo", "riichi", "defense"].includes(rkind) ? rkind : "all";
+  state.decisionUuid = p.get("uuid") || "";
+
+  const rankEl = document.getElementById("rankFilter");
+  const ratingEl = document.getElementById("ratingFilter");
+  const onlyEl = document.getElementById("onlyAnalyzed");
+  if (rankEl) rankEl.value = f.rank;
+  if (ratingEl) ratingEl.value = f.ratingMin;
+  if (onlyEl) onlyEl.checked = f.onlyAnalyzed;
+  syncFilterChips();
+
+  hashSyncLock = true;
+  switchView(nextView);
+  hashSyncLock = false;
+}
+
+function activeFilterCount() {
+  const f = state.filters;
+  let n = 0;
+  if (f.room) n += 1;
+  if (f.time.preset !== "all") n += 1;
+  if (f.rank) n += 1;
+  if (f.ratingMin) n += 1;
+  if (f.onlyAnalyzed) n += 1;
+  return n;
+}
+
+function syncMobileFilterBtn() {
+  const btn = document.getElementById("mobileFilterToggle");
+  if (!btn) return;
+  const n = activeFilterCount();
+  btn.textContent = n ? `筛选 (${n})` : "筛选";
+  btn.classList.toggle("is-active", n > 0);
 }
 
 // 筛选条按「视图 × 玩法」决定显示哪些控件。
@@ -255,6 +360,7 @@ function rebuildFilterChips() {
     // 这些「必须单一房间才有意义」的卡无从取值。再点一次当前房间等于取消。
     state.filters.room = !room || state.filters.room === room ? "" : room;
     syncFilterChips();
+    writeHash(false);
     renderAll();
   };
 
@@ -271,20 +377,59 @@ function initTimeMenu() {
   const dates = document.getElementById("timeDates");
   if (!trigger || !menu) return;
 
+  const hasPopover = Object.hasOwn(HTMLElement.prototype, "popover");
+  const hasAnchor = Boolean(window.CSS?.supports?.("position-anchor", "--time-trigger"));
+
+  const positionFallback = () => {
+    if (window.innerWidth <= 720) {
+      menu.style.position = "";
+      menu.style.top = "";
+      menu.style.left = "";
+      return;
+    }
+    if (!hasPopover || hasAnchor) return;
+    const r = trigger.getBoundingClientRect();
+    const mw = menu.offsetWidth || 440;
+    const mh = menu.offsetHeight || 280;
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - mw - 8));
+    const top = r.bottom + 6 + mh > window.innerHeight - 8 ? Math.max(8, r.top - mh - 6) : r.bottom + 6;
+    menu.style.position = "fixed";
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.left = `${Math.round(left)}px`;
+  };
+
   const close = () => {
-    menu.hidden = true;
+    if (hasPopover) {
+      if (menu.matches(":popover-open")) menu.hidePopover();
+    } else {
+      menu.classList.remove("is-open");
+    }
     trigger.setAttribute("aria-expanded", "false");
   };
   const open = () => {
-    menu.hidden = false;
+    if (hasPopover) {
+      if (!menu.matches(":popover-open")) menu.showPopover();
+    } else {
+      menu.classList.add("is-open");
+    }
     trigger.setAttribute("aria-expanded", "true");
   };
 
-  trigger.onclick = (e) => {
-    e.stopPropagation();
-    if (menu.hidden) open();
-    else close();
-  };
+  if (hasPopover) {
+    if (!timeMenuBound) {
+      menu.addEventListener("toggle", (e) => {
+        const isOpen = e.newState === "open";
+        trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        if (isOpen) positionFallback();
+      });
+    }
+  } else {
+    trigger.onclick = (e) => {
+      e.stopPropagation();
+      if (menu.classList.contains("is-open")) close();
+      else open();
+    };
+  }
 
   menu.onclick = (e) => {
     const btn = e.target.closest(".fm-item");
@@ -308,6 +453,7 @@ function initTimeMenu() {
     }
     syncTimeFilter();
     close();
+    writeHash(false);
     renderAll();
   };
 
@@ -315,38 +461,43 @@ function initTimeMenu() {
     state.filters.time.from = e.target.value;
     state.filters.time.preset = "custom";
     syncTimeFilter();
+    writeHash(false);
     renderAll();
   });
   on("dateTo", "change", (e) => {
     state.filters.time.to = e.target.value;
     state.filters.time.preset = "custom";
     syncTimeFilter();
+    writeHash(false);
     renderAll();
   });
   on("dateClear", "click", () => {
     state.filters.time = { preset: "all", from: "", to: "" };
     syncTimeFilter();
+    writeHash(false);
     renderAll();
   });
 
   // document 级的关闭只绑一次，否则每切一次数据集就多一层
   if (!timeMenuBound) {
     timeMenuBound = true;
-    document.addEventListener("click", (e) => {
-      const host = document.getElementById("timeFilter");
-      const m = document.getElementById("timeMenu");
-      const t = document.getElementById("timeTrigger");
-      if (!host || !m || m.hidden || host.contains(e.target)) return;
-      m.hidden = true;
-      t?.setAttribute("aria-expanded", "false");
-    });
-    document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      const m = document.getElementById("timeMenu");
-      if (!m || m.hidden) return;
-      m.hidden = true;
-      document.getElementById("timeTrigger")?.setAttribute("aria-expanded", "false");
-    });
+    if (!hasPopover) {
+      document.addEventListener("click", (e) => {
+        const host = document.getElementById("timeFilter");
+        const m = document.getElementById("timeMenu");
+        const t = document.getElementById("timeTrigger");
+        if (!host || !m || !m.classList.contains("is-open") || host.contains(e.target)) return;
+        m.classList.remove("is-open");
+        t?.setAttribute("aria-expanded", "false");
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        const m = document.getElementById("timeMenu");
+        if (!m || !m.classList.contains("is-open")) return;
+        m.classList.remove("is-open");
+        document.getElementById("timeTrigger")?.setAttribute("aria-expanded", "false");
+      });
+    }
   }
 }
 
@@ -402,20 +553,33 @@ export function initFilters() {
 
   on("rankFilter", "change", (e) => {
     state.filters.rank = e.target.value;
+    writeHash(false);
     renderAll();
   });
 
   on("onlyAnalyzed", "change", (e) => {
     state.filters.onlyAnalyzed = e.target.checked;
+    writeHash(false);
     renderAll();
   });
 
   on("ratingFilter", "change", (e) => {
     state.filters.ratingMin = e.target.value;
+    writeHash(false);
     renderAll();
   });
 
   on("resetBtn", "click", () => resetFilters());
+  on("emptyFilterBanner", "click", (e) => {
+    if (e.target.closest("[data-reset-filters]")) resetFilters();
+  });
+  on("mobileFilterToggle", "click", () => {
+    const f = document.getElementById("filters");
+    const btn = document.getElementById("mobileFilterToggle");
+    if (!f || !btn) return;
+    const open = f.classList.toggle("is-open");
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
 
   on("windowSelect", "change", (e) => {
     state.window = Number(e.target.value);
@@ -427,35 +591,69 @@ export function initFilters() {
     renderTable(applyFilters());
   });
 
-  document.querySelectorAll("#gamesTable th.sortable").forEach((th) => {
-    th.onclick = () => {
-      const key = th.dataset.sort;
-      if (state.sort.key === key) state.sort.asc = !state.sort.asc;
-      else state.sort = { key, asc: key === "startTime" ? true : false };
-      renderTable(applyFilters());
-    };
-  });
+  const sortTableByButton = (btn) => {
+    const th = btn?.closest("th.sortable");
+    if (!th) return;
+    const key = th.dataset.sort;
+    if (state.sort.key === key) state.sort.asc = !state.sort.asc;
+    else state.sort = { key, asc: key === "startTime" ? true : false };
+    renderTable(applyFilters());
+    const status = document.getElementById("tableSortStatus");
+    if (status) {
+      const dir = state.sort.asc ? "升序" : "降序";
+      status.textContent = `已按${btn.textContent.trim()}${dir}排列`;
+    }
+  };
+  const gamesTable = document.getElementById("gamesTable");
+  if (gamesTable && !gamesTable.dataset.sortBound) {
+    gamesTable.dataset.sortBound = "1";
+    if ("commandForElement" in HTMLButtonElement.prototype) {
+      gamesTable.addEventListener("command", (e) => {
+        if (e.command === "--sort") sortTableByButton(e.source);
+      });
+    } else {
+      gamesTable.querySelectorAll('thead button[command="--sort"]').forEach((btn) => {
+        btn.addEventListener("click", () => sortTableByButton(btn));
+      });
+    }
+  }
 
   ["nav", "mobileNav"].forEach((id) =>
     on(id, "click", (e) => {
       const btn = e.target.closest(".nav-item");
       if (!btn) return;
-      switchView(btn.dataset.view);
-      renderAll();
-      refreshCharts();
+      const nextView = btn.dataset.view;
+      const run = () => {
+        switchView(nextView, { push: true });
+        renderAll();
+        refreshCharts();
+      };
+      const allowMotion = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      if (nextView !== state.view && allowMotion && typeof document.startViewTransition === "function") {
+        document.startViewTransition(run);
+      } else {
+        run();
+      }
     })
   );
 
-  // 对局表 / 最近对局 / 诊断背离列表的「复盘」：统一跳转到该局逐手复盘。
+  // 对局表 / 最近对局 / 诊断背离列表的「复盘」与展开：统一委托。
   ["gamesTable", "recentList", "divergeGoodList", "divergeBadList"].forEach((id) =>
     on(id, "click", (e) => {
+      const exp = e.target.closest("[data-diverge-expand]");
+      if (exp) {
+        if (exp.dataset.divergeExpand === "good") state.divergeGoodExpanded = !state.divergeGoodExpanded;
+        else state.divergeBadExpanded = !state.divergeBadExpanded;
+        renderDivergence(applyFilters());
+        return;
+      }
       const btn = e.target.closest("[data-review]");
       if (!btn) return;
       state.reviewMode = "game";
       state.reviewKind = "all";
       state.reviewExpanded = false;
       state.decisionUuid = btn.dataset.review;
-      switchView("review");
+      switchView("review", { push: true });
       renderAll();
       refreshCharts();
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -469,6 +667,16 @@ export function initFilters() {
     renderStats(applyFilters());
   });
 
+  on("baselineTarget", "change", (e) => {
+    state.baselineTarget = e.target.value;
+    renderBaseline(applyFilters());
+  });
+
+  on("threeBaselineTarget", "change", (e) => {
+    state.threeBaselineTarget = e.target.value;
+    renderThreeBaseline(state.dataset, state.filters.room);
+  });
+
   on("threeTabs", "click", (e) => {
     const btn = e.target.closest(".sub-tab");
     if (!btn) return;
@@ -478,6 +686,7 @@ export function initFilters() {
 
   on("decisionGame", "change", (e) => {
     state.decisionUuid = e.target.value;
+    writeHash(false);
     renderDecisions(applyFilters());
   });
 
@@ -487,6 +696,7 @@ export function initFilters() {
     state.reviewMode = btn.dataset.rmode;
     state.reviewExpanded = false;
     clearQuizAnswer();
+    writeHash(false);
     renderDecisions(applyFilters());
   });
 
@@ -497,10 +707,23 @@ export function initFilters() {
     state.reviewExpanded = false;
     state.quizIdx = 0;
     clearQuizAnswer();
+    writeHash(false);
     renderDecisions(applyFilters());
   });
 
   on("decisionList", "click", (e) => {
+    const revBtn = e.target.closest("[data-review]");
+    if (revBtn) {
+      state.reviewMode = "game";
+      state.reviewKind = "all";
+      state.reviewExpanded = false;
+      state.decisionUuid = revBtn.dataset.review;
+      clearQuizAnswer();
+      writeHash(true);
+      renderDecisions(applyFilters());
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
     const expandBtn = e.target.closest("[data-review-expand]");
     if (expandBtn) {
       state.reviewExpanded = !state.reviewExpanded;
@@ -529,6 +752,26 @@ export function initFilters() {
     }
     if (e.target.closest("[data-quiz-next]")) {
       advanceQuizNext();
+      return;
+    }
+    if (e.target.closest("[data-quiz-prev]")) {
+      state.quizIdx -= 1;
+      clearQuizAnswer();
+      renderDecisions(applyFilters());
+      return;
+    }
+    if (e.target.closest("[data-quiz-skip]")) {
+      state.quizIdx += 1;
+      clearQuizAnswer();
+      renderDecisions(applyFilters());
+      return;
+    }
+    if (e.target.closest("[data-quiz-shuffle]")) {
+      state.quizShuffle = !state.quizShuffle;
+      if (state.quizShuffle) state.quizSeed = (Date.now() & 0xffffff) || 1;
+      state.quizIdx = 0;
+      clearQuizAnswer();
+      renderDecisions(applyFilters());
       return;
     }
     if (e.target.closest("[data-quiz-wrong-only]")) {
@@ -568,7 +811,7 @@ export function initFilters() {
       state.reviewMode = "global";
       state.reviewKind = hit.dataset.skillJump || "all";
       state.reviewExpanded = false;
-      switchView("review");
+      switchView("review", { push: true });
       renderAll();
       refreshCharts();
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -577,24 +820,52 @@ export function initFilters() {
 
   const drawer = document.getElementById("drawer");
   const openDrawer = () => {
-    if (!drawer) return;
-    drawer.classList.add("is-open");
-    drawer.setAttribute("aria-hidden", "false");
+    if (!drawer || drawer.open) return;
+    if (typeof drawer.showModal === "function") drawer.showModal();
+    else drawer.setAttribute("open", "");
   };
   const closeDrawer = () => {
-    if (!drawer) return;
-    drawer.classList.remove("is-open");
-    drawer.setAttribute("aria-hidden", "true");
+    if (!drawer || !drawer.open) return;
+    if (typeof drawer.close === "function") drawer.close();
+    else drawer.removeAttribute("open");
   };
-  ["methodBtn", "methodBtnMobile"].forEach((id) => on(id, "click", openDrawer));
-  on("drawerClose", "click", closeDrawer);
-  on("drawer", "click", (e) => {
-    if (e.target === drawer) closeDrawer();
-  });
+  if (!("commandForElement" in HTMLButtonElement.prototype)) {
+    ["methodBtn", "methodBtnMobile"].forEach((id) => on(id, "click", openDrawer));
+    on("drawerClose", "click", closeDrawer);
+  }
+  if (drawer && !("closedBy" in HTMLDialogElement.prototype) && !drawer.dataset.lightDismissBound) {
+    drawer.dataset.lightDismissBound = "1";
+    drawer.addEventListener("click", (e) => {
+      if (e.target !== drawer) return;
+      const rect = drawer.getBoundingClientRect();
+      const inside =
+        rect.top <= e.clientY &&
+        e.clientY <= rect.top + rect.height &&
+        rect.left <= e.clientX &&
+        e.clientX <= rect.left + rect.width;
+      if (!inside) closeDrawer();
+    });
+  }
+
+  applyThemeState();
+  ["themeBtn", "themeBtnMobile"].forEach((id) => on(id, "click", toggleTheme));
   if (!drawerEscBound) {
     drawerEscBound = true;
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && drawer?.classList.contains("is-open")) closeDrawer();
+    window.addEventListener("storage", (e) => {
+      if (e.key !== THEME_KEY) return;
+      applyThemeState();
+      if (state.dataset) {
+        renderAll();
+        refreshCharts();
+      }
+    });
+    window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (getStoredTheme()) return;
+      applyThemeState();
+      if (state.dataset) {
+        renderAll();
+        refreshCharts();
+      }
     });
   }
   if (!quizKeyBound) {
@@ -602,13 +873,41 @@ export function initFilters() {
     document.addEventListener("keydown", (e) => {
       if (e.ctrlKey || e.altKey || e.metaKey) return;
       if (state.variant !== "4p" || state.view !== "review" || state.reviewMode !== "quiz") return;
-      if (state.quizPick === null || drawer?.classList.contains("is-open")) return;
+      if (drawer?.open) return;
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        state.quizIdx -= 1;
+        clearQuizAnswer();
+        renderDecisions(applyFilters());
+        return;
+      }
+      if (state.quizPick === null) return;
       if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight") {
         e.preventDefault();
         advanceQuizNext();
       }
+    });
+  }
+  if (!hashListenerBound) {
+    hashListenerBound = true;
+    window.addEventListener("hashchange", () => {
+      if (!state.dataset) return;
+      applyHash();
+      renderAll();
+      refreshCharts();
+    });
+  }
+  if (!roomChartEventBound) {
+    roomChartEventBound = true;
+    window.addEventListener("majoul:filter-room", (e) => {
+      const room = e.detail?.room;
+      if (!room) return;
+      state.filters.room = state.filters.room === room ? "" : room;
+      syncFilterChips();
+      writeHash(false);
+      renderAll();
     });
   }
 
@@ -624,9 +923,60 @@ export function initFilters() {
 // 多份数据集的索引由 `python -m majoul datasets` 生成；没有索引时退回单文件。
 const DATASET_KEY = "majoul.dataset";
 const VARIANT_KEY = "majoul.variant";
+const THEME_KEY = "majoul.theme";
 // 上一次的「主数据集」是哪个文件。主号换了（web/data/default.json 改过）时，
 // 浏览器里记住的那份要作废，否则改了配置仍一直打开旧主号。
 const PRIMARY_KEY = "majoul.primary";
+
+function getStoredTheme() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === "dark" || v === "light" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function systemTheme() {
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function applyThemeState() {
+  const stored = getStoredTheme();
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.content = stored ?? "light dark";
+  const resolved = stored ?? systemTheme();
+  document.documentElement.dataset.theme = resolved;
+  const themeColor = document.getElementById("themeColorMeta");
+  if (themeColor) themeColor.content = resolved === "dark" ? "#141716" : "#f6f6f4";
+  syncThemeButtons(resolved === "dark");
+}
+
+function syncThemeButtons(dark = document.documentElement.dataset.theme === "dark") {
+  const desk = document.getElementById("themeBtn");
+  const mob = document.getElementById("themeBtnMobile");
+  if (desk) desk.textContent = dark ? "浅色模式" : "深色模式";
+  if (mob) mob.textContent = dark ? "浅色" : "深色";
+}
+
+function toggleTheme() {
+  const stored = getStoredTheme();
+  const sys = systemTheme();
+  const rendered = stored ?? sys;
+  const target = rendered === "dark" ? "light" : "dark";
+  try {
+    if (target === sys) localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, target);
+  } catch {
+    // 隐私模式忽略
+  }
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.content = target === sys ? "light dark" : target;
+  document.documentElement.dataset.theme = target;
+  syncThemeButtons(target === "dark");
+  renderAll();
+  refreshCharts();
+}
 
 async function fetchIndex() {
   try {
@@ -649,8 +999,12 @@ export function applyDataset(data) {
   state.decisionUuid = "";
   state.reviewKind = "all";
   state.reviewExpanded = false;
+  state.divergeGoodExpanded = false;
+  state.divergeBadExpanded = false;
   state.quizIdx = 0;
   state.quizOnlyWrong = false;
+  state.baselineTarget = "";
+  state.threeBaselineTarget = "";
   clearQuizAnswer();
 
   const three = state.variant === "3p";
@@ -680,6 +1034,13 @@ export function applyDataset(data) {
     : (data.rankPoints?.latestDanLabel || state.games.find((g) => g.dan)?.dan);
   document.getElementById("sideDan").textContent = latestDan || "-";
   document.getElementById("sideModel").textContent = three ? "-" : (data.model || "-");
+  const mobBrand = document.getElementById("mobileBrand");
+  if (mobBrand) {
+    const lastDay = data.stats?.lastGame ? fmt.day(data.stats.lastGame) : "";
+    mobBrand.textContent = [data.player?.name || "对局分析台", latestDan, lastDay ? `截至 ${lastDay}` : ""]
+      .filter(Boolean)
+      .join(" · ");
+  }
 
   applyNavForVariant();
 }
@@ -694,12 +1055,15 @@ export function resetFilters({ rerender = true } = {}) {
     ratingMin: "",
   };
   state.search = "";
+  state.baselineTarget = "";
+  state.threeBaselineTarget = "";
   clearQuizAnswer();
   document.getElementById("rankFilter").value = "";
   document.getElementById("ratingFilter").value = "";
   document.getElementById("onlyAnalyzed").checked = false;
   document.getElementById("searchInput").value = "";
   syncFilterChips();
+  writeHash(false);
   if (rerender) renderAll();
 }
 
@@ -748,7 +1112,7 @@ function renderDatasetPicker(list) {
   host.hidden = false;
   // 主数据集排第一项：索引按最近对局排序，朋友刚打完就会排到你前面，
   // 下拉里第一眼看到的是别人而不是自己
-  const ordered = [...mine].sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
+  const ordered = mine.toSorted((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
   const options = ordered
     .map((d) => `<option value="${d.file}">${d.name || d.file} · ${d.games} 局</option>`)
     .join("");
@@ -780,6 +1144,7 @@ export async function loadDataset(file, list = []) {
   renderDatasetPicker(list);
   resetFilters({ rerender: false });
   initFilters();
+  if (location.hash) applyHash();
   renderAll();
   refreshCharts();
 }
@@ -790,7 +1155,7 @@ export async function loadDataset(file, list = []) {
 // 新脚本要绑的节点旧骨架里没有，表现就是整页一句「数据集加载失败」。
 // 缺关键节点时带 ?v= 时间戳重载一次（绕过 HTML 缓存），并用 sessionStorage 防循环。
 const SKEW_KEY = "majoul.skewReload";
-const REQUIRED_NODES = ["statTabs", "statPanels", "threeTabs", "threeRankPoints", "gamesTable", "mobileNav", "skillTabs", "skillTrendWrap", "threeBaselineCard", "styleStrip", "variantSwitchMobile", "methodBtnMobile"];
+const REQUIRED_NODES = ["statTabs", "statPanels", "threeTabs", "threeRankPoints", "gamesTable", "mobileNav", "skillTabs", "skillTrendWrap", "threeBaselineCard", "styleStrip", "variantSwitchMobile", "methodBtnMobile", "baselineTarget", "threeBaselineTarget", "themeBtn", "themeBtnMobile"];
 
 function pageIsStale() {
   return REQUIRED_NODES.some((id) => !document.getElementById(id));
@@ -834,6 +1199,7 @@ export async function boot() {
     if (window.__DATASET__) {
       applyDataset(window.__DATASET__);
       initFilters();
+      if (location.hash) applyHash();
       renderAll();
       return;
     }

@@ -18,12 +18,109 @@ function mixColor(from, to, t) {
 
 export const baseGrid = { left: 46, right: 16, top: 24, bottom: 30 };
 
-export const axisStyle = {
-  axisLine: { lineStyle: { color: "#e4e3de" } },
-  axisTick: { show: false },
-  axisLabel: { color: "#8a8880", fontSize: 11 },
-  splitLine: { lineStyle: { color: "#f1f0ec" } },
+export const isDarkTheme = () => {
+  const meta = document.querySelector('meta[name="color-scheme"]')?.content;
+  if (meta === "dark") return true;
+  if (meta === "light") return false;
+  if (document.documentElement.dataset.theme === "dark") return true;
+  if (document.documentElement.dataset.theme === "light") return false;
+  return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
 };
+
+export function chartColors() {
+  return isDarkTheme()
+    ? {
+        dark: true,
+        axisLine: "#343c3a",
+        axisLabel: "#8c918a",
+        axisSub: "#6f756e",
+        splitLine: "#252b29",
+        legend: "#b2b5ae",
+        refLine: "#4b5451",
+        accent: "#4db396",
+        accentMuted: "#3d7a69",
+        accentArea: "rgba(77,179,150,.18)",
+        accentRaw: "rgba(77,179,150,.32)",
+        red: "#e26d64",
+        amber: "#dbb05c",
+        amberRaw: "rgba(219,176,92,.32)",
+        third3p: "#d4ae3b",
+        rank2: "#4d8a78",
+        rank3: "#7c7460",
+        segStartLine: "#5e8777",
+        segStartText: "#80ad9b",
+        segFrom: "#9e855c",
+        segTo: "#4ca688",
+        junmePeak: "#e07a64",
+        junmeBar: "#5a8f7b",
+        junmeLine: "#788a83",
+        skillHeqie: "#4db396",
+        skillFuro: "#5ea4cf",
+        skillRiichi: "#dbb05c",
+        skillDefense: "#e07a64",
+        markerFill: "#1c201f",
+        labelBg: "rgba(28,32,31,.88)",
+        tooltipBg: "#222726",
+        tooltipBorder: "#3d4643",
+        tooltipText: "#e7e8e4",
+      }
+    : {
+        dark: false,
+        axisLine: "#e4e3de",
+        axisLabel: "#8a8880",
+        axisSub: "#b3b1a9",
+        splitLine: "#f1f0ec",
+        legend: "#5f5e5a",
+        refLine: "#c9c6bc",
+        accent: "#1f6f5c",
+        accentMuted: "#8fae9f",
+        accentArea: "rgba(31,111,92,.16)",
+        accentRaw: "rgba(31,111,92,.3)",
+        red: "#b3372f",
+        amber: "#9a6b16",
+        amberRaw: "rgba(154,107,22,.28)",
+        third3p: "#c9a227",
+        rank2: "#7aa695",
+        rank3: "#cbbd9e",
+        segStartLine: "#6f8f80",
+        segStartText: "#4f6f62",
+        segFrom: "#b79a6b",
+        segTo: "#4a8569",
+        junmePeak: "#c2614b",
+        junmeBar: "#8aa88f",
+        junmeLine: "#839287",
+        skillHeqie: "#2d6a4f",
+        skillFuro: "#3d7ea6",
+        skillRiichi: "#b68b38",
+        skillDefense: "#c2614b",
+        markerFill: "#fff",
+        labelBg: "rgba(255,255,255,.86)",
+        tooltipBg: "#ffffff",
+        tooltipBorder: "#d3d1c7",
+        tooltipText: "#26251f",
+      };
+}
+
+function getAxisStyle(c = chartColors()) {
+  return {
+    axisLine: { lineStyle: { color: c.axisLine } },
+    axisTick: { show: false },
+    axisLabel: { color: c.axisLabel, fontSize: 11 },
+    splitLine: { lineStyle: { color: c.splitLine } },
+  };
+}
+
+const isNarrowChart = () => window.innerWidth <= 720;
+const isCoarsePointer = () => Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+
+function tooltipTheme(c = chartColors()) {
+  const base = { confine: true };
+  return c.dark
+    ? { ...base, backgroundColor: c.tooltipBg, borderColor: c.tooltipBorder, textStyle: { color: c.tooltipText } }
+    : base;
+}
+
+export const axisStyle = getAxisStyle();
 
 export function ensureChart(id) {
   const el = document.getElementById(id);
@@ -37,9 +134,11 @@ export function ensureChart(id) {
 export function renderRankChart(rows) {
   const chart = ensureChart("chartRank");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
   const s = computeStats(rows);
   const labels = ["一位", "二位", "三位", "四位"];
-  const rates = s.counts.map((c) => (s.counts.reduce((a, b) => a + b, 0) ? (c / s.counts.reduce((a, b) => a + b, 0)) * 100 : 0));
+  const rates = s.counts.map((cnt) => (s.counts.reduce((a, b) => a + b, 0) ? (cnt / s.counts.reduce((a, b) => a + b, 0)) * 100 : 0));
 
   const totalRanked = s.counts.reduce((a, b) => a + b, 0);
   const rankHint = document.getElementById("rankHint");
@@ -54,7 +153,7 @@ export function renderRankChart(rows) {
         text: "当前筛选条件下没有对局",
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     return;
@@ -70,6 +169,7 @@ export function renderRankChart(rows) {
     {
       grid: { ...baseGrid, top: 34, bottom: 26 },
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (ps) => {
           const item = ps[0];
@@ -79,15 +179,16 @@ export function renderRankChart(rows) {
             (avg != null ? `<br/>平均终局点 <b>${fmt.int(avg)}</b>` : "");
         },
       },
-      xAxis: { type: "category", data: labels, ...axisStyle, splitLine: { show: false } },
-      yAxis: { type: "value", ...axisStyle, axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" } },
+      xAxis: { type: "category", data: labels, ...ax, splitLine: { show: false } },
+      yAxis: { type: "value", ...ax, axisLabel: { ...ax.axisLabel, formatter: "{value}%" } },
       series: [
         {
           type: "bar",
+          z: 3,
           data: rates.map((v, i) => ({
             value: v,
             avg: avgScores[i],
-            itemStyle: { color: v >= 25 ? "#1f6f5c" : "#8fae9f" },
+            itemStyle: { color: v >= 25 ? c.accent : c.accentMuted },
           })),
           barWidth: "46%",
           label: {
@@ -97,13 +198,30 @@ export function renderRankChart(rows) {
               data.avg != null ? `${value.toFixed(1)}%\n${(data.avg / 1000).toFixed(1)}k` : `${value.toFixed(1)}%`,
             lineHeight: 14,
             fontSize: 11,
-            color: "#5f5e5a",
+            color: c.legend,
+            backgroundColor: c.labelBg,
+            padding: [1, 3],
+            borderRadius: 3,
           },
+        },
+        {
+          type: "line",
+          data: [],
+          silent: true,
+          z: 1,
           markLine: {
             silent: true,
             symbol: "none",
-            lineStyle: { color: "#b3372f", type: "dashed", width: 1 },
-            label: { formatter: "25% 基准", fontSize: 10, color: "#b3372f", position: "insideEndTop" },
+            lineStyle: { color: c.red, type: "dashed", width: 1 },
+            label: {
+              formatter: "25% 基准",
+              fontSize: 10,
+              color: c.red,
+              position: "insideEndTop",
+              backgroundColor: c.labelBg,
+              padding: [1, 4],
+              borderRadius: 3,
+            },
             data: [{ yAxis: 25 }],
           },
         },
@@ -120,6 +238,8 @@ export function renderRankChart(rows) {
 export function renderThreeRankChart(data, room, preset) {
   const chart = ensureChart("chartThreeRank");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
   // preset 是「全部」时的合计对象（由 views 的 threeRoomOf 合成），没有就按房间取
   const t = preset || data?.rooms?.[room] || data?.rooms?.[data?.defaultRoom];
   const rates = t?.rankRates || [];
@@ -130,7 +250,7 @@ export function renderThreeRankChart(data, room, preset) {
         text: "这个房间没有顺位数据",
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     return;
@@ -149,6 +269,7 @@ export function renderThreeRankChart(data, room, preset) {
     {
       grid: { ...baseGrid, top: 34, bottom: 26 },
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (ps) => {
           const item = ps[0];
@@ -158,15 +279,15 @@ export function renderThreeRankChart(data, room, preset) {
             (avg != null ? `<br/>平均终局点 <b>${fmt.int(avg)}</b>` : "");
         },
       },
-      xAxis: { type: "category", data: ["一位", "二位", "三位"], ...axisStyle, splitLine: { show: false } },
-      yAxis: { type: "value", ...axisStyle, axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" } },
+      xAxis: { type: "category", data: ["一位", "二位", "三位"], ...ax, splitLine: { show: false } },
+      yAxis: { type: "value", ...ax, axisLabel: { ...ax.axisLabel, formatter: "{value}%" } },
       series: [
         {
           type: "bar",
           data: rates.map((v, i) => ({
             value: v * 100,
             avg: avgScores[i],
-            itemStyle: { color: i === 0 ? "#1f6f5c" : i === 2 ? "#c9a227" : "#8fae9f" },
+            itemStyle: { color: i === 0 ? c.accent : i === 2 ? c.third3p : c.accentMuted },
           })),
           barWidth: "40%",
           label: {
@@ -176,13 +297,13 @@ export function renderThreeRankChart(data, room, preset) {
               data.avg != null ? `${value.toFixed(1)}%\n${(data.avg / 1000).toFixed(1)}k` : `${value.toFixed(1)}%`,
             lineHeight: 14,
             fontSize: 11,
-            color: "#5f5e5a",
+            color: c.legend,
           },
           markLine: {
             silent: true,
             symbol: "none",
-            lineStyle: { color: "#b3372f", type: "dashed", width: 1 },
-            label: { formatter: "33.3% 基准", fontSize: 10, color: "#b3372f", position: "insideEndTop" },
+            lineStyle: { color: c.red, type: "dashed", width: 1 },
+            label: { formatter: "33.3% 基准", fontSize: 10, color: c.red, position: "insideEndTop" },
             data: [{ yAxis: 100 / 3 }],
           },
         },
@@ -204,16 +325,18 @@ export const GAP_MS = 30 * 864e5;
 export function renderRankTrend(rows) {
   const chart = ensureChart("chartRankTrend");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
 
-  const asc = [...rows].reverse().filter((g) => g.rank >= 1 && g.rank <= 4);
+  const asc = rows.toReversed().filter((g) => g.rank >= 1 && g.rank <= 4);
   if (asc.length < RANK_WINDOW) {
     chart.clear();
     chart.setOption({
       title: {
-        text: `样本不足（${asc.length} 局，至少需要 ${RANK_WINDOW} 局）`,
+        text: !rows.length ? "当前筛选条件下没有对局" : `样本不足（${asc.length} 局，至少需要 ${RANK_WINDOW} 局）`,
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     return;
@@ -226,7 +349,7 @@ export function renderRankTrend(rows) {
   for (let i = RANK_WINDOW - 1; i < asc.length; i += 1) {
     const window = asc.slice(i - RANK_WINDOW + 1, i + 1).map((g) => g.rank);
     const avg = mean(window);
-    const sd = stdev(window);
+    const sd = stdev(window) || 0;
     const half = 1.96 * (sd / Math.sqrt(RANK_WINDOW));
     const t = new Date(asc[i].startTime).getTime();
     points.push({
@@ -286,6 +409,7 @@ export function renderRankTrend(rows) {
     {
       grid: { ...baseGrid, left: 44, right: 16, bottom: 40 },
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (ps) => {
           const p = slots[ps[0].dataIndex];
@@ -301,10 +425,10 @@ export function renderRankTrend(rows) {
         type: "category",
         data: cats,
         boundaryGap: false,
-        ...axisStyle,
+        ...ax,
         splitLine: { show: false },
         axisLabel: {
-          ...axisStyle.axisLabel,
+          ...ax.axisLabel,
           interval: (i) => tickLabels[i] !== "",
           formatter: (v, i) => tickLabels[i] || "",
         },
@@ -314,8 +438,8 @@ export function renderRankTrend(rows) {
         min: 1,
         max: 4,
         interval: 1,
-        ...axisStyle,
-        axisLabel: { ...axisStyle.axisLabel, formatter: (v) => `${v}位` },
+        ...ax,
+        axisLabel: { ...ax.axisLabel, formatter: (v) => `${v}位` },
       },
       series: [
         {
@@ -339,7 +463,7 @@ export function renderRankTrend(rows) {
           silent: true,
           connectNulls: false,
           lineStyle: { opacity: 0 },
-          areaStyle: { color: "rgba(31,111,92,.16)" },
+          areaStyle: { color: c.accentArea },
           tooltip: { show: false },
         },
         {
@@ -348,17 +472,20 @@ export function renderRankTrend(rows) {
           data: line,
           showSymbol: false,
           connectNulls: false,
-          lineStyle: { width: 1.8, color: "#1f6f5c" },
-          itemStyle: { color: "#1f6f5c" },
+          lineStyle: { width: 1.8, color: c.accent },
+          itemStyle: { color: c.accent },
           markLine: {
             silent: true,
             symbol: "none",
-            lineStyle: { color: "#c9c6bc", type: "dashed", width: 1 },
+            lineStyle: { color: c.refLine, type: "dashed", width: 1 },
             label: {
               formatter: "2.5 随机基准",
               fontSize: 10,
-              color: "#8a8880",
-              position: "insideStartTop",
+              color: c.axisLabel,
+              position: "insideEndTop",
+              backgroundColor: c.labelBg,
+              padding: [1, 4],
+              borderRadius: 3,
             },
             data: [{ yAxis: 2.5 }],
           },
@@ -432,9 +559,11 @@ function buildTimeTicks(slots, xData, firstIso, lastIso, maxTicks) {
 export function renderTrend(rows) {
   const chart = ensureChart("chartTrend");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
 
   const note = document.getElementById("trendNote");
-  const asc = analyzedOnly([...rows].reverse());
+  const asc = analyzedOnly(rows.toReversed());
 
   if (!asc.length) {
     chart.clear();
@@ -443,7 +572,7 @@ export function renderTrend(rows) {
         text: "当前筛选条件下没有已分析的对局",
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     if (note) note.textContent = "";
@@ -456,10 +585,10 @@ export function renderTrend(rows) {
     chart.clear();
     chart.setOption({
       title: {
-        text: `样本不足（${asc.length} 局，至少需要 2 局才能画趋势）`,
+        text: !rows.length ? "当前筛选条件下没有对局" : `样本不足（${asc.length} 局，至少需要 2 局才能画趋势）`,
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     if (note) note.textContent = "";
@@ -522,8 +651,8 @@ export function renderTrend(rows) {
       silent: true,
       connectNulls: false,
       z: 1,
-      lineStyle: { width: 1, color: "rgba(31,111,92,.3)" },
-      itemStyle: { color: "#1f6f5c" },
+      lineStyle: { width: 1, color: c.accentRaw },
+      itemStyle: { color: c.accent },
     },
     {
       name: "一致率 原始",
@@ -534,8 +663,8 @@ export function renderTrend(rows) {
       silent: true,
       connectNulls: false,
       z: 1,
-      lineStyle: { width: 1, color: "rgba(154,107,22,.28)" },
-      itemStyle: { color: "#9a6b16" },
+      lineStyle: { width: 1, color: c.amberRaw },
+      itemStyle: { color: c.amber },
     },
   ];
 
@@ -549,7 +678,8 @@ export function renderTrend(rows) {
         showSymbol: false,
         connectNulls: false,
         z: 3,
-        lineStyle: { width: 2, color: "#1f6f5c" },
+        lineStyle: { width: 2, color: c.accent },
+        itemStyle: { color: c.accent },
       },
       {
         name: `一致率 ${win} 局均值`,
@@ -559,20 +689,43 @@ export function renderTrend(rows) {
         showSymbol: false,
         connectNulls: false,
         z: 3,
-        lineStyle: { width: 2, color: "#9a6b16" },
+        lineStyle: { width: 2, color: c.amber },
+        itemStyle: { color: c.amber },
       }
     );
   }
 
   // 刻度密度按可用宽度取：手机上放 8 个会挤成一条；与下方和铳走势共用同一套格式与去重规则
+  const narrow = isNarrowChart();
+  const coarse = isCoarsePointer();
   const tickCount = window.innerWidth < 560 ? 4 : 6;
   const tickLabels = buildTimeTicks(slots, xData, dates[0], dates[dates.length - 1], tickCount);
+  const hasZoom = slots.length > 40;
 
   chart.setOption(
     {
-      grid: { ...baseGrid, left: 48, right: 54, top: 40, bottom: 42 },
-      legend: { top: 2, left: "center", itemWidth: 14, itemHeight: 8, textStyle: { fontSize: 11, color: "#5f5e5a" } },
+      grid: { ...baseGrid, left: narrow ? 38 : 48, right: narrow ? 36 : 54, top: 40, bottom: hasZoom ? (narrow ? 64 : 58) : 42 },
+      legend: { type: "scroll", top: 2, left: "center", itemWidth: 14, itemHeight: 8, textStyle: { fontSize: 11, color: c.legend } },
+      dataZoom: hasZoom
+        ? [
+            { type: "inside", disabled: coarse, zoomOnMouseWheel: "ctrl", moveOnMouseMove: !coarse, moveOnMouseWheel: false },
+            {
+              type: "slider",
+              height: narrow || coarse ? 22 : 14,
+              bottom: 6,
+              handleSize: narrow || coarse ? "125%" : "100%",
+              borderColor: c.axisLine,
+              fillerColor: c.accentArea,
+              dataBackground: { lineStyle: { color: c.axisLine }, areaStyle: { color: c.splitLine } },
+              selectedDataBackground: { lineStyle: { color: c.accent }, areaStyle: { color: c.accentArea } },
+              handleStyle: { color: c.accent, borderColor: c.accent },
+              textStyle: { color: c.axisLabel, fontSize: 10 },
+              showDetail: false,
+            },
+          ]
+        : [],
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (ps) => {
           const slot = slots[ps[0]?.dataIndex];
@@ -591,15 +744,15 @@ export function renderTrend(rows) {
       xAxis: {
         type: "category",
         data: xData,
-        ...axisStyle,
+        ...ax,
         splitLine: { show: false },
         axisLabel: {
-          ...axisStyle.axisLabel,
+          ...ax.axisLabel,
           interval: (i) => tickLabels[i] !== "",
           formatter: (v, i) => tickLabels[i] || "",
         },
       },
-      yAxis: { type: "value", ...axisStyle, min: yLo, max: yHi },
+      yAxis: { type: "value", ...ax, min: yLo, max: yHi },
       series,
     },
     true
@@ -639,6 +792,8 @@ export function renderTrend(rows) {
 export function renderEffTrend(rows) {
   const chart = ensureChart("chartEffTrend");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
   const hint = document.getElementById("effTrendHint");
   const asc = [...rows].filter((g) => g.kyoku > 0).reverse();
   const win = state.window > 1 ? state.window : 20;
@@ -650,7 +805,7 @@ export function renderEffTrend(rows) {
         text: asc.length ? `需至少 ${win} 局牌效率数据（当前 ${asc.length} 局）` : "当前筛选条件下没有牌效率数据",
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     if (hint) hint.textContent = "";
@@ -702,8 +857,8 @@ export function renderEffTrend(rows) {
   const tickCount = window.innerWidth < 560 ? 4 : 6;
   const tickLabels = buildTimeTicks(slots, xData, asc[0]?.startTime, asc[asc.length - 1]?.startTime, tickCount);
 
-  const lastW = [...winSeries].reverse().find((v) => v !== null);
-  const lastD = [...dealSeries].reverse().find((v) => v !== null);
+  const lastW = winSeries.findLast((v) => v !== null);
+  const lastD = dealSeries.findLast((v) => v !== null);
   if (hint) {
     hint.textContent =
       `近 ${win} 局滑动` + (lastW != null && lastD != null ? ` · 末段 和 ${lastW.toFixed(1)}% / 铳 ${lastD.toFixed(1)}%` : "");
@@ -712,8 +867,9 @@ export function renderEffTrend(rows) {
   chart.setOption(
     {
       grid: { left: 46, right: 16, top: 28, bottom: 26 },
-      legend: { top: 0, right: 8, itemWidth: 12, itemHeight: 3, textStyle: { fontSize: 11, color: "#5f5e5a" } },
+      legend: { top: 0, right: 8, itemWidth: 12, itemHeight: 3, textStyle: { fontSize: 11, color: c.legend } },
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (ps) => {
           const valid = ps.filter((p) => p.value != null);
@@ -725,18 +881,18 @@ export function renderEffTrend(rows) {
       xAxis: {
         type: "category",
         data: xData,
-        ...axisStyle,
+        ...ax,
         splitLine: { show: false },
         axisLabel: {
-          ...axisStyle.axisLabel,
+          ...ax.axisLabel,
           interval: (i) => tickLabels[i] !== "",
           formatter: (v, i) => tickLabels[i] || "",
         },
       },
       yAxis: {
         type: "value",
-        ...axisStyle,
-        axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" },
+        ...ax,
+        axisLabel: { ...ax.axisLabel, formatter: "{value}%" },
       },
       series: [
         {
@@ -745,8 +901,8 @@ export function renderEffTrend(rows) {
           data: winSeries,
           showSymbol: false,
           connectNulls: false,
-          lineStyle: { width: 2, color: "#1f6f5c" },
-          itemStyle: { color: "#1f6f5c" },
+          lineStyle: { width: 2, color: c.accent },
+          itemStyle: { color: c.accent },
         },
         {
           name: "放铳率",
@@ -754,8 +910,8 @@ export function renderEffTrend(rows) {
           data: dealSeries,
           showSymbol: false,
           connectNulls: false,
-          lineStyle: { width: 2, color: "#b3372f" },
-          itemStyle: { color: "#b3372f" },
+          lineStyle: { width: 2, color: c.red },
+          itemStyle: { color: c.red },
         },
       ],
     },
@@ -769,9 +925,11 @@ export function renderEffTrend(rows) {
 export function renderMonthlyVolume(rows) {
   const chart = ensureChart("chartMonthVolume");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
 
   const hint = document.getElementById("monthVolumeHint");
-  const asc = [...rows].reverse().filter((g) => g.startTime);
+  const asc = rows.toReversed().filter((g) => g.startTime);
 
   if (!asc.length) {
     chart.clear();
@@ -780,7 +938,7 @@ export function renderMonthlyVolume(rows) {
         text: "当前筛选条件下没有对局",
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     if (hint) hint.textContent = "";
@@ -816,26 +974,26 @@ export function renderMonthlyVolume(rows) {
   chart.setOption(
     {
       grid: { ...baseGrid, left: 40, right: 16, top: 16, bottom: 26 },
-      tooltip: { trigger: "axis", formatter: (ps) => `${ps[0].axisValue}：${ps[0].data} 局` },
+      tooltip: { ...tooltipTheme(c), trigger: "axis", formatter: (ps) => `${ps[0].axisValue}：${ps[0].data} 局` },
       xAxis: {
         type: "category",
         data: months,
-        ...axisStyle,
+        ...ax,
         splitLine: { show: false },
         axisLabel: {
-          ...axisStyle.axisLabel,
+          ...ax.axisLabel,
           formatter: (v) => v.slice(2),
           interval: (i) => i % 3 === 0 || i === months.length - 1,
         },
       },
-      yAxis: { type: "value", ...axisStyle, minInterval: 1 },
+      yAxis: { type: "value", ...ax, minInterval: 1 },
       series: [
         {
           type: "bar",
           data: counts,
           barWidth: "58%",
           barMaxWidth: 42,
-          itemStyle: { color: "#8fae9f" },
+          itemStyle: { color: c.accentMuted },
         },
       ],
     },
@@ -854,6 +1012,9 @@ const HIST_MIN_SAMPLES = 12;
 export function renderHistogram(chartId, hintId, values, { from, to, step, color, unit }) {
   const chart = ensureChart(chartId);
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
+  const barColor = color || c.accentMuted;
 
   const hint = document.getElementById(hintId);
 
@@ -864,7 +1025,7 @@ export function renderHistogram(chartId, hintId, values, { from, to, step, color
         text: "当前筛选下没有已分析的对局",
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     if (hint) hint.textContent = "";
@@ -875,10 +1036,10 @@ export function renderHistogram(chartId, hintId, values, { from, to, step, color
     chart.clear();
     chart.setOption({
       title: {
-        text: `样本不足（${values.length} 局，至少需要 ${HIST_MIN_SAMPLES} 局才谈得上分布）`,
+        text: !rows.length ? "当前筛选条件下没有对局" : `样本不足（${values.length} 局，至少需要 ${HIST_MIN_SAMPLES} 局才谈得上分布）`,
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     if (hint) hint.textContent = "";
@@ -902,43 +1063,43 @@ export function renderHistogram(chartId, hintId, values, { from, to, step, color
     const sameBin = binOf(avg) === binOf(med);
     markLines.push({
       xAxis: binOf(avg),
-      lineStyle: { color: "#b3372f", type: "dashed", width: 1.2 },
+      lineStyle: { color: c.red, type: "dashed", width: 1.2 },
       label: { show: false },
     });
     if (!sameBin) {
       markLines.push({
         xAxis: binOf(med),
-        lineStyle: { color: "#1f6f5c", type: "dotted", width: 1.2 },
+        lineStyle: { color: c.accent, type: "dotted", width: 1.2 },
         label: { show: false },
       });
     }
     if (hint) {
       // 两者落在同一箱时只画一条线，图注也必须跟着改口，否则会让人去找一条不存在的点线
       hint.innerHTML = sameBin
-        ? `<span style="color:#b3372f">虚线 均值 ${avg.toFixed(1)}${unit} · 中位 ${med.toFixed(1)}${unit}（同处一箱）</span> · ${values.length} 局`
-        : `<span style="color:#b3372f">虚线 均值 ${avg.toFixed(1)}${unit}</span> · ` +
-          `<span style="color:#1f6f5c">点线 中位 ${med.toFixed(1)}${unit}</span> · ${values.length} 局`;
+        ? `<span style="color:${c.red}">虚线 均值 ${avg.toFixed(1)}${unit} · 中位 ${med.toFixed(1)}${unit}（同处一箱）</span> · ${values.length} 局`
+        : `<span style="color:${c.red}">虚线 均值 ${avg.toFixed(1)}${unit}</span> · ` +
+          `<span style="color:${c.accent}">点线 中位 ${med.toFixed(1)}${unit}</span> · ${values.length} 局`;
     }
   }
 
   chart.setOption(
     {
       grid: { ...baseGrid, bottom: 34, top: 24 },
-      tooltip: { trigger: "axis", formatter: (ps) => `${ps[0].axisValue}${unit}：${ps[0].data} 局` },
+      tooltip: { ...tooltipTheme(c), trigger: "axis", formatter: (ps) => `${ps[0].axisValue}${unit}：${ps[0].data} 局` },
       xAxis: {
         type: "category",
         data: bins.map((b) => b.label),
-        ...axisStyle,
+        ...ax,
         splitLine: { show: false },
-        axisLabel: { ...axisStyle.axisLabel, interval: 2 },
+        axisLabel: { ...ax.axisLabel, interval: 2 },
       },
-      yAxis: { type: "value", ...axisStyle, minInterval: 1 },
+      yAxis: { type: "value", ...ax, minInterval: 1 },
       series: [
         {
           type: "bar",
           data: bins.map((b) => b.count),
           barWidth: "70%",
-          itemStyle: { color },
+          itemStyle: { color: barColor },
           markLine: { silent: true, symbol: "none", data: markLines },
         },
       ],
@@ -949,7 +1110,7 @@ export function renderHistogram(chartId, hintId, values, { from, to, step, color
 
 export function renderMrHist(rows) {
   const mrs = analyzedOnly(rows).map((g) => g.matchRate).filter((v) => v !== null);
-  renderHistogram("chartMrHist", "mrHint", mrs, { from: 40, to: 100, step: 5, color: "#8fae9f", unit: "%" });
+  renderHistogram("chartMrHist", "mrHint", mrs, { from: 40, to: 100, step: 5, unit: "%" });
 }
 
 export function renderRatingHist(rows) {
@@ -957,7 +1118,7 @@ export function renderRatingHist(rows) {
   // 箱宽 2 分：rating 的实际跨度只有 35 分左右，用 5 分箱几乎全是空箱，看不出左偏
   const lo = ratings.length ? Math.floor(Math.min(...ratings) / 2) * 2 : 50;
   const hi = ratings.length ? Math.ceil(Math.max(...ratings) / 2) * 2 + 2 : 100;
-  renderHistogram("chartRatingHist", "ratingHistHint", ratings, { from: lo, to: hi, step: 2, color: "#8fae9f", unit: "" });
+  renderHistogram("chartRatingHist", "ratingHistHint", ratings, { from: lo, to: hi, step: 2, unit: "" });
 }
 
 /* ------------------------------ 图 5：分房间 ------------------------------ */
@@ -969,6 +1130,8 @@ export const MIN_ROOM_GAMES = 5;
 export function renderRoomChart(rows) {
   const chart = ensureChart("chartRoom");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
 
   const label = (r) => state.rooms[r] || r;
   const present = [...new Set(rows.map((g) => g.room))];
@@ -980,7 +1143,7 @@ export function renderRoomChart(rows) {
         text: "当前筛选条件下没有对局",
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     const emptyNote = document.getElementById("roomNote");
@@ -1022,8 +1185,9 @@ export function renderRoomChart(rows) {
 
   chart.setOption(
     {
-      grid: { ...baseGrid, left: 48, right: 24, top: 26, bottom: 30 },
+      grid: { ...baseGrid, left: 48, right: 24, top: 34, bottom: 30 },
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (ps) => {
           const i = ps[0].dataIndex;
@@ -1035,46 +1199,68 @@ export function renderRoomChart(rows) {
       xAxis: {
         type: "category",
         data: rooms.map((r, i) => `${label(r)}（${counts[i]} 局）`),
-        ...axisStyle,
+        ...ax,
         splitLine: { show: false },
       },
       yAxis: {
         type: "value",
+        name: "平均顺位",
+        nameTextStyle: { fontSize: 10, color: c.axisLabel },
         min: 1,
         max: 4,
-        ...axisStyle,
-        axisLabel: { ...axisStyle.axisLabel, formatter: (v) => v.toFixed(1) },
+        ...ax,
+        axisLabel: { ...ax.axisLabel, formatter: (v) => v.toFixed(1) },
       },
       series: [
         {
           name: "平均顺位",
           type: "bar",
+          cursor: "pointer",
           data: avgRank.map((v, i) =>
-            v === null ? null : { value: +v.toFixed(3), itemStyle: { color: "#1f6f5c", opacity: counts[i] < 5 ? 0.4 : 1 } }
+            v === null ? null : { value: +v.toFixed(3), itemStyle: { color: c.accent, opacity: counts[i] < 5 ? 0.4 : 1 } }
           ),
           barWidth: "34%",
           markLine: {
             silent: true,
             symbol: "none",
-            lineStyle: { color: "#c9c6bc", type: "dashed", width: 1 },
-            label: { formatter: "基准 2.5", fontSize: 10, color: "#8a8880", position: "insideEndTop" },
+            lineStyle: { color: c.refLine, type: "dashed", width: 1 },
+            label: {
+              formatter: "基准 2.5",
+              fontSize: 10,
+              color: c.axisLabel,
+              position: "insideEndTop",
+              backgroundColor: c.labelBg,
+              padding: [1, 4],
+              borderRadius: 3,
+            },
             data: [{ yAxis: 2.5 }],
           },
           label: {
             show: true,
             position: "top",
             formatter: (p) => {
+              const r = avgRank[p.dataIndex];
               const v = medianRating[p.dataIndex];
-              return v === null ? "" : `Rating ${v.toFixed(1)}`;
+              if (r === null) return "";
+              return v === null ? r.toFixed(2) : `${r.toFixed(2)} · R${v.toFixed(1)}`;
             },
             fontSize: 10,
-            color: "#8a8880",
+            color: c.axisLabel,
+            backgroundColor: c.labelBg,
+            padding: [1, 3],
+            borderRadius: 3,
           },
         },
       ],
     },
     true
   );
+
+  chart.off("click");
+  chart.on("click", (params) => {
+    const r = rooms[params?.dataIndex];
+    if (r) window.dispatchEvent(new CustomEvent("majoul:filter-room", { detail: { room: r } }));
+  });
 }
 
 /* ------------------------- 图 7：Rating × 顺位 ------------------------- */
@@ -1084,6 +1270,8 @@ export function renderRoomChart(rows) {
 export function renderRatingBins(rows) {
   const chart = ensureChart("chartRatingBin");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
   const note = document.getElementById("ratingBinNote");
 
   const scored = rows.filter((g) => g.rating !== null && g.rank >= 1 && g.rank <= 4);
@@ -1095,10 +1283,10 @@ export function renderRatingBins(rows) {
     chart.clear();
     chart.setOption({
       title: {
-        text: `已分析样本不足（${n} 局，至少需要 20 局）`,
+        text: !rows.length ? "当前筛选条件下没有对局" : `已分析样本不足（${n} 局，至少需要 20 局）`,
         left: "center",
         top: "middle",
-        textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+        textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
       },
     });
     if (note) note.textContent = "";
@@ -1107,7 +1295,7 @@ export function renderRatingBins(rows) {
 
   // 等频分箱：按 rating 排序后按索引切分，保证每局只落在一个箱里
   const k = n >= 60 ? 6 : 4;
-  const ordered = [...scored].sort((a, b) => a.rating - b.rating);
+  const ordered = scored.toSorted((a, b) => a.rating - b.rating);
   const groups = [];
   for (let i = 0; i < k; i += 1) {
     const from = Math.round((i * n) / k);
@@ -1134,7 +1322,7 @@ export function renderRatingBins(rows) {
     meanData.push(+mean(rk).toFixed(3));
   });
 
-  const RANK_COLORS = { 1: "#1f6f5c", 2: "#7aa695", 3: "#cbbd9e", 4: "#b3372f" };
+  const RANK_COLORS = { 1: c.accent, 2: c.rank2, 3: c.rank3, 4: c.red };
   const rankShare = [1, 2, 3, 4].map((r) =>
     groups.map((gs) => +((gs.filter((g) => g.rank === r).length / gs.length) * 100).toFixed(1))
   );
@@ -1147,6 +1335,7 @@ export function renderRatingBins(rows) {
     {
       grid: { ...baseGrid, left: 44, right: 20, top: 34, bottom: 44 },
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         axisPointer: { type: "shadow" },
         formatter: (ps) => {
@@ -1158,19 +1347,19 @@ export function renderRatingBins(rows) {
           ].join("<br/>");
         },
       },
-      legend: { top: 0, right: 0, itemWidth: 10, itemHeight: 8, textStyle: { fontSize: 11, color: "#5f5e5a" } },
+      legend: { type: "scroll", top: 0, right: 0, itemWidth: 10, itemHeight: 8, textStyle: { fontSize: 11, color: c.legend } },
       xAxis: {
         type: "category",
         data: labels,
-        ...axisStyle,
+        ...ax,
         splitLine: { show: false },
-        axisLabel: { ...axisStyle.axisLabel, fontSize: 10, lineHeight: 13 },
+        axisLabel: { ...ax.axisLabel, fontSize: 10, lineHeight: 13 },
       },
       yAxis: {
         type: "value",
         max: 100,
-        ...axisStyle,
-        axisLabel: { ...axisStyle.axisLabel, formatter: "{value}%" },
+        ...ax,
+        axisLabel: { ...ax.axisLabel, formatter: "{value}%" },
       },
       series: [1, 2, 3, 4].map((r, idx) => ({
         name: `${["一", "二", "三", "四"][idx]}位`,
@@ -1201,6 +1390,8 @@ export function renderRankPoints(rows, opts = {}) {
   const hint = document.getElementById(ids.hint || "rankChartHint");
   const note = document.getElementById(ids.note || "rankPointsNote");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
 
   // 段位页不吃筛选：段位分是连续历史，只画窗口内的一段会造出「从某个分数开始」的假起点。
   // 三麻走 opts.segments 传入前端对齐过末端的阶梯，两边画法完全一样。
@@ -1209,7 +1400,7 @@ export function renderRankPoints(rows, opts = {}) {
   if (!segments.length) {
     chart.clear();
     chart.setOption({
-      title: { text: "没有段位数据", left: "center", top: "middle", textStyle: { fontSize: 13, color: "#8a8880", fontWeight: 400 } },
+      title: { text: "没有段位数据", left: "center", top: "middle", textStyle: { fontSize: 13, color: c.axisLabel, fontWeight: 400 } },
     });
     if (hint) hint.textContent = "";
     if (note) {
@@ -1250,10 +1441,10 @@ export function renderRankPoints(rows, opts = {}) {
     // 配色按段位高低，不按第几段：掉段后段位变低，颜色要跟着退回去，
     // 否则「圣1 掉回豪3」会被画成更深的一档，看起来像又往上走了一级
     const color = isCurrent
-      ? "#1f6f5c"
+      ? c.accent
       : level === null
         ? "#8a9b74"
-        : mixColor("#b79a6b", "#4a8569", hiLevel === loLevel ? 0.5 : (level - loLevel) / (hiLevel - loLevel));
+        : mixColor(c.segFrom, c.segTo, hiLevel === loLevel ? 0.5 : (level - loLevel) / (hiLevel - loLevel));
     const x0 = offset;
     const x1 = offset + seg.games;
     // 段位固定起点（600/700/1000/1400）。筛选成片段时首局的局前分可能低于它，
@@ -1287,7 +1478,7 @@ export function renderRankPoints(rows, opts = {}) {
       data: [[x0, seg.startPoint]],
       symbol: "diamond",
       symbolSize: 7,
-      itemStyle: { color: "#fff", borderColor: color, borderWidth: 1.5 },
+      itemStyle: { color: c.markerFill, borderColor: color, borderWidth: 1.5 },
       label: {
         show: showDiamondNum,
         formatter: `${Math.round(seg.startPoint)}`,
@@ -1295,7 +1486,7 @@ export function renderRankPoints(rows, opts = {}) {
         distance: 5,
         fontSize: 9,
         color,
-        backgroundColor: "rgba(255,255,255,.8)",
+        backgroundColor: c.labelBg,
         padding: [1, 2],
       },
       z: 6,
@@ -1309,7 +1500,7 @@ export function renderRankPoints(rows, opts = {}) {
       data: [[x0, seg.maxPoint], [x1, seg.maxPoint]],
       showSymbol: false,
       silent: true,
-      lineStyle: { color: "#b3372f", type: "dashed", width: isCurrent ? 1.3 : 0.9, opacity: isCurrent ? 0.85 : 0.45 },
+      lineStyle: { color: c.amber, type: "dashed", width: isCurrent ? 1.4 : 1, opacity: isCurrent ? 0.9 : 0.5 },
       z: 2,
       tooltip: { show: false },
     });
@@ -1322,19 +1513,19 @@ export function renderRankPoints(rows, opts = {}) {
       data: [[x0, start0], [x1, start0]],
       showSymbol: false,
       silent: true,
-      lineStyle: { color: "#6f8f80", type: "dashed", width: isCurrent ? 1.2 : 0.9, opacity: isCurrent ? 0.8 : 0.45 },
+      lineStyle: { color: c.segStartLine, type: "dashed", width: isCurrent ? 1.2 : 0.9, opacity: isCurrent ? 0.8 : 0.45 },
       z: 2,
       tooltip: { show: false },
     });
 
-    // 两条线的分数：红线上方标「满」，灰线下方标「起」，段名夹在中间
+    // 两条线的分数：金线上方标「满」，灰线下方标「起」，段名夹在中间
     const midX = x0 + Math.max(0.5, seg.games / 2);
     series.push({
       name: `${names[i]} 分数`,
       type: "scatter",
       data: [
-        { value: [midX, seg.maxPoint], name: "满", label: { position: "top", color: "#b3372f" } },
-        { value: [midX, start0], name: "起", label: { position: "bottom", color: "#4f6f62" } },
+        { value: [midX, seg.maxPoint], name: "满", label: { position: "top", color: c.amber } },
+        { value: [midX, start0], name: "起", label: { position: "bottom", color: c.segStartText } },
       ],
       symbol: "circle",
       symbolSize: 1,
@@ -1345,7 +1536,7 @@ export function renderRankPoints(rows, opts = {}) {
         formatter: (p) => `${p.data.name} ${Math.round(p.data.value[1])}`,
         distance: 2,
         fontSize: 9,
-        backgroundColor: "rgba(255,255,255,.85)",
+        backgroundColor: c.labelBg,
         padding: [0, 3],
         borderRadius: 2,
       },
@@ -1372,7 +1563,7 @@ export function renderRankPoints(rows, opts = {}) {
         fontSize: 10,
         fontWeight: 600,
         color,
-        backgroundColor: "rgba(255,255,255,.86)",
+        backgroundColor: c.labelBg,
         padding: [1, 4],
         borderRadius: 3,
       },
@@ -1404,15 +1595,15 @@ export function renderRankPoints(rows, opts = {}) {
       symbol: "triangle",
       symbolRotate: 180,
       symbolSize: 9,
-      itemStyle: { color: "#b3372f" },
+      itemStyle: { color: c.red },
       label: {
         show: true,
         formatter: (p) => drops[p.dataIndex].text,
         position: "top",
         distance: 6,
         fontSize: 10,
-        color: "#b3372f",
-        backgroundColor: "rgba(255,255,255,.88)",
+        color: c.red,
+        backgroundColor: c.labelBg,
         padding: [1, 4],
         borderRadius: 3,
       },
@@ -1421,15 +1612,15 @@ export function renderRankPoints(rows, opts = {}) {
     });
   }
 
-  // 当前段的末点放大标数值——放末点右侧，避免冲段逼近满点时与上方「满 XXXX」撞车或顶出画布
+  // 当前段的末点放大标数值——用主题色避免与掉段红色语义冲突
   const cur = segments[segments.length - 1];
   series.push({
     name: "当前",
     type: "scatter",
     data: [[offset, cur.endPoint]],
     symbolSize: 10,
-    itemStyle: { color: "#b3372f", borderColor: "#fff", borderWidth: 1.5 },
-    label: { show: true, formatter: `当前 ${Math.round(cur.endPoint)}`, position: "right", distance: 8, fontSize: 11, fontWeight: "bold", color: "#b3372f", backgroundColor: "rgba(255,255,255,.88)", padding: [2, 4], borderRadius: 3 },
+    itemStyle: { color: c.accent, borderColor: c.markerFill, borderWidth: 1.5 },
+    label: { show: true, formatter: `当前 ${Math.round(cur.endPoint)}`, position: "right", distance: 8, fontSize: 11, fontWeight: "bold", color: c.accent, backgroundColor: c.labelBg, padding: [2, 4], borderRadius: 3 },
     z: 10,
     tooltip: { show: false },
   });
@@ -1437,10 +1628,10 @@ export function renderRankPoints(rows, opts = {}) {
   // 底部段注：利用 x 轴下方留白，标出每段的起始月份与局数，不用 hover 也能看出节奏
   const totalGames = Math.max(1, offset);
   const segAreas = [];
-  let ax = 0;
+  let axPos = 0;
   segments.forEach((seg) => {
-    const x0 = ax;
-    const x1 = ax + seg.games;
+    const x0 = axPos;
+    const x1 = axPos + seg.games;
     const ratio = seg.games / totalGames;
     const ym = (seg.dates?.[0] || "").slice(2, 7);
     const lbl = ratio >= 0.11 ? `${ym ? `${ym} · ` : ""}${seg.games}局` : ratio >= 0.05 ? `${seg.games}局` : "";
@@ -1450,19 +1641,42 @@ export function renderRankPoints(rows, opts = {}) {
           xAxis: x0,
           name: lbl,
           itemStyle: { color: "transparent" },
-          label: { show: true, position: "bottom", distance: 10, fontSize: 10, color: "#8a8880" },
+          label: { show: true, position: "bottom", distance: 10, fontSize: 10, color: c.axisLabel },
         },
         { xAxis: x1 },
       ]);
     }
-    ax = x1;
+    axPos = x1;
   });
+
+  const narrow = isNarrowChart();
+  const coarse = isCoarsePointer();
+  const hasZoom = offset > 40;
 
   chart.setOption(
     {
-      grid: { ...baseGrid, left: 56, right: 76, top: 24, bottom: 38 },
+      grid: { ...baseGrid, left: narrow ? 44 : 56, right: narrow ? 24 : 76, top: 24, bottom: hasZoom ? (narrow ? 62 : 54) : 38 },
       legend: { show: false },
+      dataZoom: hasZoom
+        ? [
+            { type: "inside", disabled: coarse, zoomOnMouseWheel: "ctrl", moveOnMouseMove: !coarse, moveOnMouseWheel: false },
+            {
+              type: "slider",
+              height: narrow || coarse ? 22 : 14,
+              bottom: 6,
+              handleSize: narrow || coarse ? "125%" : "100%",
+              borderColor: c.axisLine,
+              fillerColor: c.accentArea,
+              dataBackground: { lineStyle: { color: c.axisLine }, areaStyle: { color: c.splitLine } },
+              selectedDataBackground: { lineStyle: { color: c.accent }, areaStyle: { color: c.accentArea } },
+              handleStyle: { color: c.accent, borderColor: c.accent },
+              textStyle: { color: c.axisLabel, fontSize: 10 },
+              showDetail: false,
+            },
+          ]
+        : [],
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (ps) => {
           const p = ps.find(
@@ -1508,17 +1722,17 @@ export function renderRankPoints(rows, opts = {}) {
         type: "value",
         min: 0,
         max: offset,
-        ...axisStyle,
+        ...ax,
         splitLine: { show: false },
         axisLabel: { show: false }, axisTick: { show: false }, axisLine: { show: false },
       },
-      yAxis: { type: "value", name: "段内分", nameTextStyle: { fontSize: 10, color: "#8a8880" }, ...axisStyle },
+      yAxis: { type: "value", name: "段内分", nameTextStyle: { fontSize: 10, color: c.axisLabel }, ...ax },
       series: [
         // 竖虚线与底部段注挂在第一条可见 series 上
         ...series.slice(0, 1).map((s) => ({
           ...s,
           markLine: boundaries.length
-            ? { silent: true, symbol: "none", data: boundaries.map((b) => ({ xAxis: b[0].xAxis })), lineStyle: { color: "#c9c7c0", type: "dashed", width: 1 }, label: { show: false } }
+            ? { silent: true, symbol: "none", data: boundaries.map((b) => ({ xAxis: b[0].xAxis })), lineStyle: { color: c.refLine, type: "dashed", width: 1 }, label: { show: false } }
             : undefined,
           markArea: segAreas.length ? { silent: true, data: segAreas } : undefined,
         })),
@@ -1531,7 +1745,7 @@ export function renderRankPoints(rows, opts = {}) {
   if (hint) {
     hint.textContent =
       opts.hintText ||
-      (`全部对局 · ${segments.length} 个小段 · 菱形=首局，红虚线=升段线，灰虚线=段起点` +
+      (`全部对局 · ${segments.length} 个小段 · 菱形=首局，金虚线=升段线，灰虚线=段起点` +
         (drops.length ? " · ▼=掉段" : ""));
   }
   if (note) {
@@ -1556,6 +1770,8 @@ const JUNME_MAX = 24;
 export function renderJunmeChart(rows) {
   const chart = ensureChart("chartJunme");
   if (!chart) return;
+  const c = chartColors();
+  const ax = getAxisStyle(c);
   const hint = document.getElementById("junmeHint");
   const note = document.getElementById("junmeNote");
 
@@ -1593,7 +1809,7 @@ export function renderJunmeChart(rows) {
           text: title,
           left: "center",
           top: "middle",
-          textStyle: { fontSize: 12, color: "#8a8880", fontWeight: 400 },
+          textStyle: { fontSize: 12, color: c.axisLabel, fontWeight: 400 },
         },
       },
       true
@@ -1617,8 +1833,10 @@ export function renderJunmeChart(rows) {
 
   chart.setOption(
     {
-      grid: { ...baseGrid, left: 46, right: 46 },
+      grid: { ...baseGrid, left: isNarrowChart() ? 40 : 46, right: isNarrowChart() ? 38 : 50, top: 34, bottom: 28 },
+      legend: { type: "scroll", top: 0, left: "center", itemWidth: 12, itemHeight: 8, textStyle: { fontSize: 11, color: c.legend } },
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (ps) => {
           const i = ps[0].dataIndex;
@@ -1628,39 +1846,46 @@ export function renderJunmeChart(rows) {
       },
       xAxis: {
         type: "category",
-        data: turns.map((j) => `${j}巡`),
-        ...axisStyle,
-        axisLabel: { color: "#8a8880", fontSize: 10, interval: 0, rotate: turns.length > 12 ? 45 : 0 },
+        name: "巡",
+        nameGap: 6,
+        nameTextStyle: { fontSize: 10, color: c.axisLabel },
+        data: turns.map((j) => String(j)),
+        ...ax,
+        axisLabel: { color: c.axisLabel, fontSize: 10, interval: 0 },
       },
       yAxis: [
-        { type: "value", name: "偏离率 %", nameTextStyle: { fontSize: 10, color: "#8a8880" }, ...axisStyle },
+        { type: "value", name: "偏离率 %", nameTextStyle: { fontSize: 10, color: c.axisLabel }, ...ax },
         {
           type: "value",
           name: "决策数",
-          nameTextStyle: { fontSize: 10, color: "#8a8880" },
-          ...axisStyle,
+          nameTextStyle: { fontSize: 10, color: c.axisLabel },
+          ...ax,
           splitLine: { show: false },
-          axisLabel: { color: "#b3b1a9", fontSize: 10 },
+          axisLabel: { color: c.axisLabel, fontSize: 10 },
         },
       ],
       series: [
         {
           name: "偏离率",
           type: "bar",
-          data: rates.map((v, i) => ({ value: v, itemStyle: { color: i === peakIdx ? "#c2614b" : "#8aa88f" } })),
+          itemStyle: { color: c.junmeBar },
+          data: rates.map((v, i) => ({ value: v, itemStyle: { color: i === peakIdx ? c.junmePeak : c.junmeBar } })),
           barMaxWidth: 26,
           markLine: {
             silent: true,
             symbol: "none",
             data: [{ yAxis: overall }],
-            lineStyle: { color: "#c9c7c0", type: "dashed", width: 1 },
+            lineStyle: { color: c.refLine, type: "dashed", width: 1 },
             // position: "end" 会把标签推到绘图区右边界外，被裁成「整体 26.」
             label: {
               show: true,
               position: "insideEndTop",
               formatter: `整体 ${overall.toFixed(1)}%`,
               fontSize: 10,
-              color: "#8a8880",
+              color: c.axisLabel,
+              backgroundColor: c.labelBg,
+              padding: [1, 4],
+              borderRadius: 3,
             },
           },
         },
@@ -1671,7 +1896,8 @@ export function renderJunmeChart(rows) {
           data: counts,
           smooth: false,
           symbol: "none",
-          lineStyle: { color: "#cfd6d0", width: 1.5 },
+          itemStyle: { color: c.junmeLine },
+          lineStyle: { color: c.junmeLine, width: 1.5, type: "dashed" },
         },
       ],
     },
@@ -1745,6 +1971,13 @@ export function renderSkillTrend(rows) {
     }
   }
 
+  const c = chartColors();
+  const seriesColor = {
+    heqie: c.skillHeqie,
+    furo: c.skillFuro,
+    riichi: c.skillRiichi,
+    defense: c.skillDefense,
+  };
   const slots = dates.map(() => ({ gap: false }));
   const tickLabels = buildTimeTicks(slots, dates, dates[0], dates[dates.length - 1], 7);
   const chart = ensureChart("chartSkillTrend");
@@ -1752,8 +1985,9 @@ export function renderSkillTrend(rows) {
     {
       animation: false,
       grid: { left: 46, right: 16, top: 32, bottom: 26 },
-      legend: { top: 0, right: 8, itemWidth: 12, itemHeight: 6, textStyle: { fontSize: 11, color: "#6c6a64" } },
+      legend: { type: "scroll", top: 0, right: 8, itemWidth: 12, itemHeight: 6, textStyle: { fontSize: 11, color: c.legend } },
       tooltip: {
+        ...tooltipTheme(c),
         trigger: "axis",
         formatter: (items) => {
           const idx = items?.[0]?.dataIndex ?? 0;
@@ -1774,9 +2008,9 @@ export function renderSkillTrend(rows) {
         type: "category",
         data: dates,
         axisTick: { show: false },
-        axisLine: { lineStyle: { color: "#e5e3dc" } },
+        axisLine: { lineStyle: { color: c.axisLine } },
         axisLabel: {
-          color: "#8a8880",
+          color: c.axisLabel,
           fontSize: 10.5,
           interval: 0,
           formatter: (_, idx) => tickLabels[idx] || "",
@@ -1785,8 +2019,8 @@ export function renderSkillTrend(rows) {
       yAxis: {
         type: "value",
         scale: true,
-        axisLabel: { color: "#8a8880", fontSize: 10.5, formatter: "{value}%" },
-        splitLine: { lineStyle: { color: "#f0eee8" } },
+        axisLabel: { color: c.axisLabel, fontSize: 10.5, formatter: "{value}%" },
+        splitLine: { lineStyle: { color: c.splitLine } },
       },
       series: SKILL_TREND_SERIES.map((s) => ({
         name: s.name,
@@ -1795,8 +2029,8 @@ export function renderSkillTrend(rows) {
         smooth: false,
         symbol: "none",
         connectNulls: false,
-        lineStyle: { color: s.color, width: 2 },
-        itemStyle: { color: s.color },
+        lineStyle: { color: seriesColor[s.key] || s.color, width: 2 },
+        itemStyle: { color: seriesColor[s.key] || s.color },
       })),
     },
     true

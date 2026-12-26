@@ -38,6 +38,10 @@ export function initTips() {
     const mark = e.target.closest?.(".tip")?.querySelector(".tip-mark");
     if (mark) placeTip(mark);
   });
+  document.addEventListener("focusin", (e) => {
+    const mark = e.target.closest?.(".tip-mark");
+    if (mark) placeTip(mark);
+  });
   document.addEventListener("click", (e) => {
     const mark = e.target.closest?.(".tip-mark");
     if (mark) placeTip(mark);
@@ -55,6 +59,16 @@ function placeTip(mark) {
   const desired = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
   body.style.left = `${Math.round(desired - tr.left)}px`;
   body.style.right = "auto";
+  // 垂直方向防溢出：底部剩余空间不足时向上翻转，避免页面底部卡片的口径浮层掉出视口
+  const spaceBelow = window.innerHeight - r.bottom - 12;
+  const estHeight = body.offsetHeight || 140;
+  if (spaceBelow < estHeight && r.top > estHeight + 16) {
+    body.style.top = "auto";
+    body.style.bottom = "calc(100% + 6px)";
+  } else {
+    body.style.top = "calc(100% + 6px)";
+    body.style.bottom = "auto";
+  }
 }
 
 // text 允许简单 HTML（<b>/<code>），因为口径里有要强调的英文列名与「不等于」。
@@ -186,15 +200,25 @@ export function renderRecent(rows) {
     stripList
       .map((g) => {
         const rTxt = g.rating == null ? "-" : fmt.num(g.rating, 0);
+        const hasDec = (g.decisions || []).length > 0;
         const title = `${fmt.date(g.startTime)} · ${roomName(g)} · ${g.rank}位 · ${fmt.signed(g.scoreDelta)}` +
-          (g.rating != null ? ` · Rating ${fmt.num(g.rating, 1)}` : "");
-        return `<div class="rs-cell" title="${title}"><i class="rank-tag rank-${g.rank}">${g.rank}</i><b>${rTxt}</b></div>`;
+          (g.rating != null ? ` · Rating ${fmt.num(g.rating, 1)}` : "") +
+          (hasDec ? " · 点击直达复盘" : "");
+        return hasDec
+          ? `<button type="button" class="rs-cell is-clickable" data-review="${g.uuid}" title="${title}"><i class="rank-tag rank-${g.rank}">${g.rank}</i><b>${rTxt}</b></button>`
+          : `<div class="rs-cell" title="${title}"><i class="rank-tag rank-${g.rank}">${g.rank}</i><b>${rTxt}</b></div>`;
       })
       .join("") +
     `</div>`;
 
+  const headHtml =
+    `<div class="recent-row recent-head" aria-hidden="true">` +
+    `<span>时间</span><span>房间</span><span>位次</span><span class="num">点数收支</span><span class="num">Rating</span><span class="num">一致率</span><span class="ops">操作</span>` +
+    `</div>`;
+
   host.innerHTML =
     stripHtml +
+    headHtml +
     list
       .map((g) => {
         const rating = g.rating === null ? "未分析" : fmt.num(g.rating, 1);
@@ -205,10 +229,10 @@ export function renderRecent(rows) {
             <span class="dim">${fmt.date(g.startTime)}</span>
             <span>${roomName(g)}</span>
             <span><i class="rank-tag rank-${g.rank}">${g.rank}</i></span>
-            <span class="${scoreCls}">${fmt.signed(g.scoreDelta)}</span>
-            <span>${rating}</span>
-            <span class="dim">${mr}</span>
-            <span>${[
+            <span class="num ${scoreCls}">${fmt.signed(g.scoreDelta)}</span>
+            <span class="num">${rating}</span>
+            <span class="num dim">${mr}</span>
+            <span class="ops">${[
               g.reportUrl ? `<a href="${g.reportUrl}" target="_blank" rel="noreferrer">报告</a>` : "",
               g.paipuUrl ? `<a href="${g.paipuUrl}" target="_blank" rel="noreferrer">牌谱</a>` : "",
               (g.decisions || []).length
@@ -294,11 +318,65 @@ export function renderSelfcheck(insights, filtered = []) {
 // 牌谱屋 DATA 页的段位是「按单一房间 + 南场」统计的，所以这里也先按主战房间
 // 收窄，再拿最近一个段位去对照。混房间比出来的差值没有意义。
 
+// 牌谱屋 DATA 页英文版用 Ad=士、Ex=杰、Ms=豪、St=圣、Cl=魂天（Celestial），单独映射避免把 Cl 误作士段
+const BASELINE_PREFIX_CN = { Ad: "士", Ex: "杰", Ms: "豪", St: "圣", Cl: "魂", Ce: "魂" };
+const BASELINE_ORDER = { Ad: 1, Ex: 2, Ms: 3, St: 4, Cl: 5, Ce: 5 };
+
+function baselineRankLabel(code) {
+  const m = String(code || "").match(/^([A-Za-z]{2})(\d+)$/);
+  if (!m) return danLabel(code);
+  const p = BASELINE_PREFIX_CN[m[1]];
+  return p ? `${p}${m[2]}` : danLabel(code);
+}
+
+function listBaselineRanks(roomObj, ownDan) {
+  if (!roomObj) return [];
+  return Object.entries(roomObj)
+    .filter(([code, v]) => {
+      if (code === ownDan) return true;
+      if (!v || (v.matches || 0) < 1000) return false;
+      const m = code.match(/^([A-Za-z]{2})(\d+)$/);
+      if (!m || m[1] === "Ad") return false;
+      // 魂天仅保留魂1 / 魂3 代表档位，避免下拉列出 20 个细档
+      if ((m[1] === "Cl" || m[1] === "Ce") && Number(m[2]) > 1 && Number(m[2]) !== 3) return false;
+      return true;
+    })
+    .map(([code]) => code)
+    .sort((a, b) => {
+      const ma = a.match(/^([A-Za-z]{2})(\d+)$/);
+      const mb = b.match(/^([A-Za-z]{2})(\d+)$/);
+      const oa = (BASELINE_ORDER[ma?.[1]] || 9) * 100 + Number(ma?.[2] || 0);
+      const ob = (BASELINE_ORDER[mb?.[1]] || 9) * 100 + Number(mb?.[2] || 0);
+      return oa - ob;
+    });
+}
+
+function syncBaselineSelect(selectEl, colHead, roomObj, ownDan, ownLabel, targetKey) {
+  const validTarget = state[targetKey] && roomObj?.[state[targetKey]] && state[targetKey] !== ownDan
+    ? state[targetKey]
+    : "";
+  if (state[targetKey] !== validTarget) state[targetKey] = validTarget;
+  if (selectEl) {
+    const ranks = listBaselineRanks(roomObj, ownDan).filter((c) => c !== ownDan);
+    selectEl.innerHTML =
+      `<option value="">同段位（${ownLabel}）</option>` +
+      ranks.map((c) => `<option value="${c}">对比 ${baselineRankLabel(c)}</option>`).join("");
+    selectEl.value = validTarget;
+    selectEl.hidden = ranks.length === 0;
+  }
+  if (colHead) {
+    colHead.textContent = validTarget ? `目标基准（${baselineRankLabel(validTarget)}）` : "同段位基准";
+  }
+  return validTarget || ownDan;
+}
+
 export function renderBaseline(rows) {
   const card = document.getElementById("baselineCard");
   const tbody = document.getElementById("baselineBody");
   const hint = document.getElementById("baselineHint");
   const note = document.getElementById("baselineNote");
+  const selectEl = document.getElementById("baselineTarget");
+  const colHead = document.getElementById("baselineColHead");
   if (!card || !tbody) return;
 
   const baseline = state.dataset?.baseline;
@@ -311,7 +389,14 @@ export function renderBaseline(rows) {
   rows.forEach((g) => tally.set(g.room, (tally.get(g.room) || 0) + 1));
   const room = [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const dan = rows.find((g) => g.dan)?.dan;
-  const b = room && dan ? baseline.rooms[room]?.[dan] : null;
+  const roomObj = room ? baseline.rooms[room] : null;
+  if (!roomObj || !dan || !roomObj[dan]) {
+    card.hidden = true;
+    return;
+  }
+  const ownLabel = danLabel(dan);
+  const activeDan = syncBaselineSelect(selectEl, colHead, roomObj, dan, ownLabel, "baselineTarget");
+  const b = roomObj[activeDan];
   if (!b) {
     card.hidden = true;
     return;
@@ -363,7 +448,12 @@ export function renderBaseline(rows) {
     })
     .join("");
 
-  if (hint) hint.textContent = `${state.rooms[room] || room} · ${danLabel(dan)}`;
+  const roomLbl = state.rooms[room] || room;
+  if (hint) {
+    hint.textContent = activeDan !== dan
+      ? `${roomLbl} · 本人 ${ownLabel} vs ${baselineRankLabel(activeDan)}`
+      : `${roomLbl} · ${ownLabel}`;
+  }
   if (note) {
     // 基准来源、为什么只取单一房间、样本量级的警告都在标题的 ? 里
     note.textContent =
@@ -394,7 +484,7 @@ export function renderStats(rows) {
       : datasetHasStats
         ? `<div class="empty">当前筛选的 ${rows.length} 局没有牌效率数据。放宽筛选，或对这批对局运行 python -m majoul reports 回填。</div>`
         : `<div class="empty">缺少 mortal_stats.csv。运行 python -m majoul reports 可从已有报告回填，不消耗代解额度。</div>`;
-    if (tabs) tabs.innerHTML = "";
+    if (tabs) tabs.replaceChildren();
     if (hint) hint.textContent = "";
     return;
   }
@@ -417,7 +507,7 @@ export function renderStats(rows) {
           columns: 6,
           items: [
             ["和了率", fmt.pct(rate(agari, kyoku)), `${agari} / ${kyoku} 局`, "", "本人和牌的小局 ÷ 经历的小局（含流局）。"],
-            ["放铳率", fmt.pct(rate(houjuuHands, kyoku)), `${houjuuHands} / ${kyoku} 局`, "", "本人放铳的小局 ÷ 经历的小局（一炮双响按 1 局计）。和了率 + 放铳率 + 流局率 + 他家和了 = 100%。"],
+            ["放铳率", fmt.pct(rate(houjuuHands, kyoku)), `${houjuuHands} / ${kyoku} 局`, "neg", "本人放铳的小局 ÷ 经历的小局（一炮双响按 1 局计）。和了率 + 放铳率 + 流局率 + 他家和了 = 100%。"],
             ["自摸率", fmt.pct(rate(tsumo, agari)), `${tsumo} / ${agari} 次和了`, "", "<b>分母是和了次数</b>，不是局数：一局可能和两次（连庄续局）。"],
             ["立直率", fmt.pct(rate(reach, kyoku)), `${reach} 次`, "", "立直成立（reach_accepted）的小局 ÷ 经历的小局。"],
             ["副露率", fmt.pct(rate(furoHands, kyoku)), `${furoHands} 局鸣牌 · ${furo} 次`, "", "数<b>有鸣牌的局</b>，不是鸣牌次数——一局鸣两三次按次数算会出现 &gt;100% 的「率」。只数吃、碰、明杠、加杠；暗杠仍算门清。"],
@@ -697,23 +787,31 @@ export function renderDivergence(rows) {
     .filter((g) => g.rating <= p25 && g.rank === 1)
     .sort((a, b) => rate(a, "houjuu") - rate(b, "houjuu"));
 
-  const renderList = (list, cap) =>
-    list.length
-      ? list
-          .slice(0, cap)
-          .map(
-            (g) => `<div class="anomaly-row">
-              <span>${fmt.day(g.startTime)} · ${roomName(g)} · ${g.rank}位</span>
-              <b class="${g.rank === 1 ? "pos" : "neg"}">${fmt.num(g.rating, 1)}</b>
-              <span class="hint">和 ${g.agari ?? "-"}/${g.kyoku ?? "-"} · 铳 ${g.houjuu ?? "-"} · ${fmt.signed(g.scoreDelta)}</span>
-              ${(g.decisions || []).length ? `<button type="button" class="row-link" data-review="${g.uuid}">复盘</button>` : "<span></span>"}
-            </div>`
-          )
-          .join("")
-      : `<div class="empty">当前筛选下没有这类对局</div>`;
+  const renderList = (list, expanded, side) => {
+    if (!list.length) return `<div class="empty">当前筛选下没有这类对局</div>`;
+    const cap = expanded ? list.length : 5;
+    const rowsHtml = list
+      .slice(0, cap)
+      .map(
+        (g) => `<div class="anomaly-row">
+          <span>${fmt.day(g.startTime)} · ${roomName(g)} · ${g.rank}位</span>
+          <b class="${g.rank === 1 ? "pos" : "neg"}">${fmt.num(g.rating, 1)}</b>
+          <span class="hint">和 ${g.agari ?? "-"}/${g.kyoku ?? "-"} · 铳 ${g.houjuu ?? "-"} · ${fmt.signed(g.scoreDelta)}</span>
+          ${(g.decisions || []).length ? `<button type="button" class="row-link" data-review="${g.uuid}">复盘</button>` : "<span></span>"}
+        </div>`
+      )
+      .join("");
+    const moreBtn =
+      list.length > 5
+        ? `<button type="button" class="review-more" data-diverge-expand="${side}">${
+            expanded ? "收起为前 5 局" : `展开其余 ${list.length - 5} 局（共 ${list.length} 局）`
+          }</button>`
+        : "";
+    return rowsHtml + moreBtn;
+  };
 
-  hosts.good.innerHTML = renderList(good, 8);
-  hosts.bad.innerHTML = renderList(bad, 8);
+  hosts.good.innerHTML = renderList(good, state.divergeGoodExpanded, "good");
+  hosts.bad.innerHTML = renderList(bad, state.divergeBadExpanded, "bad");
 
   const total = good.length + bad.length;
   if (hintGood) hintGood.textContent = `${good.length} 局 · Rating ≥ ${p75.toFixed(1)}`;
@@ -750,13 +848,13 @@ export function renderStyleStrip(rows) {
   if (!host) return;
   if (state.variant === "3p" || rows.length < SMALL_SAMPLE) {
     host.hidden = true;
-    host.innerHTML = "";
+    host.replaceChildren();
     return;
   }
   const t = effTotals(rows);
   if (!t.kyoku) {
     host.hidden = true;
-    host.innerHTML = "";
+    host.replaceChildren();
     return;
   }
 
@@ -810,7 +908,7 @@ export function renderStyleStrip(rows) {
 
   if (!tags.length && !worstKey) {
     host.hidden = true;
-    host.innerHTML = "";
+    host.replaceChildren();
     return;
   }
 
@@ -851,7 +949,12 @@ export function renderSkillProfile(rows) {
   host.hidden = showTrend;
   if (trendWrap) trendWrap.hidden = !showTrend;
 
-  const totals = { heqie: [0, 0, 0], furo: [0, 0, 0], riichi: [0, 0, 0], defense: [0, 0, 0] };
+  const totals = {
+    heqie: [0, 0, 0, 0, 0, 0, 0],
+    furo: [0, 0, 0, 0, 0, 0, 0],
+    riichi: [0, 0, 0, 0, 0, 0, 0],
+    defense: [0, 0, 0, 0, 0, 0, 0],
+  };
   let gamesWithSkills = 0;
   for (const g of rows) {
     if (!g.skills) continue;
@@ -859,9 +962,19 @@ export function renderSkillProfile(rows) {
     for (const [k] of SKILL_META) {
       const cell = g.skills[k];
       if (!cell) continue;
-      totals[k][0] += cell[0] || 0;
+      const dCnt = cell[0] || 0;
+      totals[k][0] += dCnt;
       totals[k][1] += cell[1] || 0;
       totals[k][2] += cell[2] || 0;
+      // 恶手率分母只统计回填了 blunders 列（长度 >= 4）的对局，防止 404 过期老行稀释分母
+      if (cell.length >= 4 && cell[3] != null) {
+        totals[k][3] += dCnt;
+        totals[k][4] += cell[3] || 0;
+      }
+      if (cell.length >= 6) {
+        totals[k][5] += cell[4] || 0;
+        totals[k][6] += cell[5] || 0;
+      }
     }
   }
   const sumD = Object.values(totals).reduce((a, c) => a + c[0], 0);
@@ -885,18 +998,37 @@ export function renderSkillProfile(rows) {
     }
   }
 
+  const formatSkillBias = (k, overAct, underAct) => {
+    if ((k !== "furo" && k !== "riichi") || overAct + underAct < 3) return "";
+    const share = overAct / (overAct + underAct);
+    if (k === "furo") {
+      if (share >= 0.6) return `偏激进副露（过鸣 ${overAct} / 漏鸣 ${underAct}）`;
+      if (share <= 0.4) return `偏门清保守（漏鸣 ${underAct} / 过鸣 ${overAct}）`;
+      return `鸣牌双向波动（过鸣 ${overAct} / 漏鸣 ${underAct}）`;
+    }
+    if (share >= 0.6) return `偏激进立直（过立 ${overAct} / 漏立 ${underAct}）`;
+    if (share <= 0.4) return `偏默听保守（漏立 ${underAct} / 过立 ${overAct}）`;
+    return `立直双向波动（过立 ${overAct} / 漏立 ${underAct}）`;
+  };
+
   const cardsHtml = SKILL_META.map(([k, label, desc]) => {
-    const [d, m, ql] = totals[k];
+    const [d, m, ql, blDecs, blCnt, ovCnt, unCnt] = totals[k];
     const rate = d ? (m / d) * 100 : null;
     const avgLoss = d ? ql / d : null;
+    const blRate = blDecs ? (blCnt / blDecs) * 100 : null;
     const cls = k === worstKey ? "neg" : "";
-    const sub = d
-      ? `均 Q 损 ${avgLoss.toFixed(3)} · ${fmt.int(d)} 次` + (k === worstKey ? " · 短板" : "")
-      : "无样本";
+    const blTxt = blRate !== null ? `恶手率 ${fmt.pct(blRate)} · ` : "";
+    const sub = d ? `${blTxt}均 Q 损 ${avgLoss.toFixed(3)} · ${fmt.int(d)} 次` : "无样本";
+    const biasTxt = formatSkillBias(k, ovCnt, unCnt);
+    const biasHtml = biasTxt ? `<small class="skill-bias">${biasTxt}</small>` : "";
+    const weakBadge = k === worstKey ? `<i class="skill-weak-badge">短板</i>` : "";
+    const goHtml = d ? `<span class="skill-go-row"><span class="skill-go">看恶手 →</span></span>` : "";
     return `<div class="sum-item skill-item${k === worstKey ? " is-weak" : ""}" data-skill-jump="${k}">` +
-      `<span>${tip(label, desc)}</span>` +
+      `<div class="skill-head"><span>${tip(label, desc)}</span>${weakBadge}</div>` +
       `<b class="${cls}">${fmt.pct(rate)}</b>` +
-      `<em class="eff-sub">${sub}${d ? ' · <span class="skill-go">看恶手 →</span>' : ""}</em>` +
+      biasHtml +
+      `<em class="eff-sub">${sub}</em>` +
+      goHtml +
       `</div>`;
   }).join("");
   host.innerHTML = `<div class="eff-grid eff-grid--4">${cardsHtml}</div>`;
@@ -940,12 +1072,30 @@ export function renderSeatStats(rows) {
 
 /* ------------------------------ 表格 ------------------------------ */
 
+const tableCollator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
 export function renderTable(rows) {
   const tbody = document.querySelector("#gamesTable tbody");
   const q = state.search.trim().toLowerCase();
   let list = rows;
 
-  if (q) list = rows.filter((g) => (g.startTime || "").toLowerCase().includes(q) || g.uuid.toLowerCase().includes(q));
+  if (q) {
+    const rankCn = ["", "一位", "二位", "三位", "四位"];
+    list = rows.filter((g) => {
+      const hay = [
+        g.startTime || "",
+        g.uuid || "",
+        roomName(g),
+        g.dan ? danLabel(g.dan) : "",
+        g.dan || "",
+        rankCn[g.rank] || "",
+        g.rank ? `${g.rank}位` : "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }
 
   const { key, asc } = state.sort;
   // 房间按中文名排序，不按内部代码：代码的字母序在这里没有意义。
@@ -956,14 +1106,14 @@ export function renderTable(rows) {
     if (key === "houjuuRate") return g.kyoku ? (g.houjuuHands ?? g.houjuu ?? 0) / g.kyoku : null;
     return g[key];
   };
-  list = [...list].sort((a, b) => {
+  list = list.toSorted((a, b) => {
     const va = valueOf(a);
     const vb = valueOf(b);
     if (va === null && vb === null) return 0;
     if (va === null) return 1;
     if (vb === null) return -1;
     if (typeof va === "number" && typeof vb === "number") return asc ? va - vb : vb - va;
-    return asc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+    return asc ? tableCollator.compare(String(va), String(vb)) : tableCollator.compare(String(vb), String(va));
   });
 
   document.getElementById("tableCount").textContent = `${list.length} / ${rows.length} 局`;
@@ -1006,8 +1156,11 @@ export function renderTable(rows) {
   }
 
   document.querySelectorAll("#gamesTable th.sortable").forEach((th) => {
-    th.classList.toggle("is-sorted", th.dataset.sort === key);
-    th.classList.toggle("asc", th.dataset.sort === key && asc);
+    const active = th.dataset.sort === key;
+    th.classList.toggle("is-sorted", active);
+    th.classList.toggle("asc", active && asc);
+    if (active) th.setAttribute("aria-sort", asc ? "ascending" : "descending");
+    else th.removeAttribute("aria-sort");
   });
 }
 
@@ -1021,6 +1174,22 @@ const SUIT_CN = { m: "万", p: "筒", s: "索" };
 function parseDiscardTile(actionText) {
   const m = String(actionText || "").match(/^打\s+([1-9][mps]r?|[ESWNPFC])/);
   return m ? m[1] : "";
+}
+
+function formatTileCode(code) {
+  const isRed = code.endsWith("r");
+  const base = isRed ? code.slice(0, -1) : code;
+  if (/^[1-9][mps]$/.test(base)) {
+    return `${isRed ? "赤" : ""}${base[0]}${SUIT_CN[base[1]]}`;
+  }
+  return HONOR_CN[base] || code;
+}
+
+// 统一中文牌面展示：把动作中的 9m / 5pr / S 转为 9万 / 赤5筒 / 南，避免手牌与文案记号割裂
+function formatActionText(text) {
+  return String(text || "").replace(/(?<![A-Za-z0-9])([1-9][mps]r?|[ESWNPFC])(?![A-Za-z0-9])/g, (_, code) =>
+    formatTileCode(code)
+  );
 }
 
 const WIND_CN = { E: "东·亲", S: "南", W: "西", N: "北" };
@@ -1052,10 +1221,110 @@ function renderContextBar(d) {
   if (doras.length) {
     parts.push(`<span class="ctx-dora">宝牌指示 ${doras.map((c) => renderTileSpan(c, ["tile-sm"])).join("")}</span>`);
   }
+  if (d.tilesLeft != null) {
+    parts.push(`<span class="ctx-left${d.tilesLeft <= 14 ? " is-low" : ""}">余 ${d.tilesLeft} 枚</span>`);
+  }
+  if (d.furiten) {
+    parts.push(`<span class="ctx-furiten">振听</span>`);
+  }
   if (d.oppRiichi > 0) {
     parts.push(`<span class="ctx-riichi">${d.oppRiichi}家立直</span>`);
   }
   return parts.length ? `<div class="dec-ctx">${parts.join('<span class="ctx-sep">·</span>')}</div>` : "";
+}
+
+const MELD_CN = { chi: "吃", pon: "碰", daiminkan: "大明杠", kakan: "加杠", ankan: "暗杠" };
+
+function renderMeldsHtml(fuurosStr) {
+  const raw = String(fuurosStr || "").trim();
+  if (!raw) return "";
+  const groups = raw
+    .split(";")
+    .map((g) => g.trim())
+    .filter(Boolean)
+    .map((group) => {
+      const sep = group.indexOf(":");
+      if (sep <= 0) return "";
+      const type = group.slice(0, sep).trim();
+      const tokens = group
+        .slice(sep + 1)
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((tok) => (tok.startsWith("*") ? { code: tok.slice(1), called: true } : { code: tok, called: false }));
+      if (!tokens.length) return "";
+      const title = MELD_CN[type] || type;
+      if (type === "ankan" && tokens.length === 4) {
+        // 暗杠：把可能存在的赤宝牌放到中间亮牌位置，两侧画牌背
+        const sorted = tokens.toSorted((a, b) => (b.code.endsWith("r") ? 1 : 0) - (a.code.endsWith("r") ? 1 : 0));
+        const inner = [
+          `<span class="tile tile-back" title="${title} ${tokens[0].code}"></span>`,
+          renderTileSpan(sorted[0].code),
+          renderTileSpan(sorted[1].code),
+          `<span class="tile tile-back" title="${title} ${tokens[0].code}"></span>`,
+        ].join("");
+        return `<span class="meld-group" title="${title}">${inner}</span>`;
+      }
+      if (type === "kakan" && tokens.length === 4 && tokens[0].called && tokens[1].called) {
+        const stack = `<span class="meld-kakan">${renderTileSpan(tokens[0].code, ["is-kakan"])}${renderTileSpan(tokens[1].code, ["is-kakan"])}</span>`;
+        const rest = tokens.slice(2).map((t) => renderTileSpan(t.code)).join("");
+        return `<span class="meld-group" title="${title}">${stack}${rest}</span>`;
+      }
+      const tiles = tokens
+        .map((t) => renderTileSpan(t.code, t.called ? ["is-called"] : []))
+        .join("");
+      return `<span class="meld-group" title="${title}">${tiles}</span>`;
+    })
+    .filter(Boolean);
+  return groups.length ? `<div class="meld-row">${groups.join("")}</div>` : "";
+}
+
+function parseCandidates(candStr) {
+  return String(candStr || "")
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [act, probRaw, dqRaw] = entry.split("|");
+      const prob = Number(probRaw);
+      const dq = Number(dqRaw);
+      return act
+        ? {
+            act: act.trim(),
+            prob: Number.isFinite(prob) ? prob : 0,
+            dq: Number.isFinite(dq) ? dq : 0,
+          }
+        : null;
+    })
+    .filter(Boolean);
+}
+
+function renderCandidatesBar(d, pickedText = null) {
+  const list = parseCandidates(d.candidates);
+  if (!list.length) return "";
+  const actNorm = quizNormAction(d.actual);
+  const pickNorm = pickedText ? quizNormAction(pickedText) : "";
+  const rows = list
+    .map((c, idx) => {
+      const cNorm = quizNormAction(c.act);
+      const isBest = idx === 0;
+      const isActual = Boolean(actNorm && cNorm === actNorm);
+      const isPick = Boolean(pickNorm && pickNorm !== actNorm && cNorm === pickNorm);
+      const badges = [];
+      if (isBest) badges.push('<i class="cand-tag is-best">荐</i>');
+      if (isActual) badges.push('<i class="cand-tag is-act">实</i>');
+      if (isPick) badges.push('<i class="cand-tag is-pick">选</i>');
+      const barCls = isBest ? "is-best" : isActual || isPick ? "is-act" : "";
+      const width = Math.max(1.5, Math.min(100, c.prob)).toFixed(1);
+      const dqTxt = isBest ? "最优" : `ΔQ ${c.dq > 0 ? "+" : ""}${c.dq.toFixed(3)}`;
+      return `<div class="cand-row${isBest ? " is-top" : ""}">` +
+        `<span class="cand-act">${formatActionText(c.act)}${badges.join("")}</span>` +
+        `<span class="cand-track"><span class="cand-fill ${barCls}" style="width:${width}%"></span></span>` +
+        `<span class="cand-num"><b>${c.prob.toFixed(1)}%</b><em>${dqTxt}</em></span>` +
+        `</div>`;
+    })
+    .join("");
+  return `<div class="cand-list">${rows}</div>`;
 }
 
 function renderTiles(tehai, actualText, expectedText, { quizMode = false, pickIdx = null } = {}) {
@@ -1089,7 +1358,14 @@ function renderTiles(tehai, actualText, expectedText, { quizMode = false, pickId
       return renderTileSpan(code, extra);
     })
     .join("");
-  return `<div class="tile-row">${html}</div>`;
+  const hasMarks = actIdx !== -1 || expIdx !== -1;
+  const legendHtml = hasMarks
+    ? `<span class="tile-legend" aria-hidden="true">` +
+      (expIdx !== -1 ? `<span><i class="tl-dot is-exp"></i>推荐</span>` : "") +
+      (actIdx !== -1 ? `<span><i class="tl-dot is-act"></i>${quizMode ? "所选" : "实打"}</span>` : "") +
+      `</span>`
+    : "";
+  return `<div class="tile-row">${html}${legendHtml}</div>`;
 }
 
 const QUIZ_STORAGE_KEY = "majoul.quiz.v1";
@@ -1139,6 +1415,18 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
     return (b.d.confidence || 0) - (a.d.confidence || 0);
   });
 
+  if (state.quizShuffle && fullPool.length > 1) {
+    let seed = (state.quizSeed || 1) >>> 0;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = fullPool.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(nextRand() * (i + 1));
+      [fullPool[i], fullPool[j]] = [fullPool[j], fullPool[i]];
+    }
+  }
+
   const wrongInPool = fullPool.filter((x) => store.wrong[x.key]);
   // 「只练错题」答对本题后，保留本题在当前视口直到点「下一题」，避免刚答对就跳题看不到解析
   const pool = state.quizOnlyWrong
@@ -1148,6 +1436,7 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
   const barHtml = `<div class="quiz-bar">
     <span>题库 <b>${pool.length}</b> 题 · 累计正确率 <b>${accTxt}</b> · 错题 <b>${wrongInPool.length}</b></span>
     <span class="quiz-bar-actions">
+      <button type="button" class="chip${state.quizShuffle ? " is-active" : ""}" data-quiz-shuffle="1">${state.quizShuffle ? "随机出题" : "按痛度排序"}</button>
       <button type="button" class="chip${state.quizOnlyWrong ? " is-active" : ""}" data-quiz-wrong-only="1">只练错题 (${wrongInPool.length})</button>
       <button type="button" class="chip" data-quiz-reset="1">重置记录</button>
     </span>
@@ -1156,9 +1445,15 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
   if (!pool.length) {
     host.innerHTML =
       barHtml +
-      `<div class="empty">${state.quizOnlyWrong ? "当前筛选下暂无错题，点上方按钮切回全部题库。" : "当前类型下没有可练习的题目"}</div>`;
+      `<div class="empty">${
+        state.quizOnlyWrong
+          ? store.total > 0
+            ? "当前筛选下的错题已全部攻克！点击上方「只练错题」可切回全部题库。"
+            : "当前筛选下暂无错题，点上方按钮切回全部题库。"
+          : "当前类型下没有可练习的题目"
+      }</div>`;
     if (hint) hint.textContent = "盲测练习 · 0 题";
-    if (note) note.textContent = "按 Q 值损失由重到轻出题 · 点击手牌或动作按钮作答";
+    if (note) note.textContent = "点击手牌或动作按钮作答 · 支持键盘 ← / → 切题";
     return;
   }
 
@@ -1172,8 +1467,9 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
   const kLbl = KIND_LABEL[d.kind] || "";
   const kBadge = kLbl ? `<span class="dec-kind">${kLbl}</span>` : "";
 
-  // 渲染手牌：未作答时可点击且不标红绿框；作答后答对只标绿框、答错标红(选)绿(荐)并精确命中点击下标
-  const tilesHtml = answered
+  // 渲染手牌 + 右侧副露牌姿：未作答时门清手牌可点击、副露仅展示不可点；作答后标红绿框
+  const meldsHtml = renderMeldsHtml(d.fuuros);
+  const closedHtml = answered
     ? renderTiles(d.tehai, state.quizPick, d.expected, { quizMode: true, pickIdx: state.quizTileIdx })
     : `<div class="tile-row">${String(d.tehai || "")
         .trim()
@@ -1181,10 +1477,12 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
         .filter(Boolean)
         .map((code, tIdx) => `<button type="button" class="tile-btn" data-quiz-pick="打 ${code}" data-quiz-tidx="${tIdx}" data-quiz-key="${key}" data-quiz-exp="${expNorm}">${renderTileSpan(code, ["is-clickable"])}</button>`)
         .join("")}</div>`;
+  const tilesHtml = meldsHtml ? `<div class="hand-line">${closedHtml}${meldsHtml}</div>` : closedHtml;
 
-  // 若推荐或实战包含非打牌动作（立直 / 碰 / 吃 / 过 / 和了等），补充对应动作按钮
+  // 若推荐、实战或 Top 3 候选包含非打牌动作（立直 / 碰 / 吃 / 过 / 和了等），补充对应动作按钮
   const nonDiscard = [];
-  for (const act of [d.expected, d.actual]) {
+  const candActs = parseCandidates(d.candidates).map((c) => c.act);
+  for (const act of [d.expected, d.actual, ...candActs]) {
     const norm = quizNormAction(act);
     if (norm && !norm.startsWith("打 ") && !nonDiscard.includes(norm)) nonDiscard.push(norm);
   }
@@ -1196,25 +1494,35 @@ function renderQuiz(withDec, kindOk, kyokuName, host, hint, note) {
       ? `<div class="quiz-actions">${nonDiscard
           .map(
             (act) =>
-              `<button type="button" class="quiz-act-btn" data-quiz-pick="${act}" data-quiz-key="${key}" data-quiz-exp="${expNorm}">${act}</button>`
+              `<button type="button" class="quiz-act-btn" data-quiz-pick="${act}" data-quiz-key="${key}" data-quiz-exp="${expNorm}">${formatActionText(act)}</button>`
           )
           .join("")}</div>`
       : "";
 
   const verdictHtml = answered
-    ? `<div class="quiz-verdict ${isOk ? "is-ok" : "is-err"}">
+    ? `${renderCandidatesBar(d, state.quizPick)}
+      <div class="quiz-verdict ${isOk ? "is-ok" : "is-err"}">
         <b>${isOk ? "✓ 命中 Mortal 推荐" : "✗ 与推荐不同"}</b>
-        <span>你的选择：${state.quizPick} · 实战：${d.actual} · 推荐：<b>${d.expected}</b>${
+        <span>你的选择：${formatActionText(state.quizPick)} · 实战：${formatActionText(d.actual)} · 推荐：<b>${formatActionText(d.expected)}</b>${
           d.qLoss != null ? ` · Q 损 −${Number(d.qLoss).toFixed(3)}` : ""
         }${d.confidence != null ? ` · 把握 ${fmt.pct(d.confidence * 100, 1)}` : ""}</span>
       </div>
       <div class="quiz-foot">
-        <span class="dim">${fmt.date(g.startTime)} · ${roomName(g)} · ${g.rank}位${
-          g.reportUrl ? ` · <a href="${g.reportUrl}" target="_blank" rel="noreferrer">查看完整报告</a>` : ""
+        <span class="dim">${fmt.date(g.startTime)} · ${roomName(g)} · ${g.rank}位 · <button type="button" class="row-link" data-review="${g.uuid}">看本局复盘</button>${
+          g.reportUrl ? ` · <a href="${g.reportUrl}" target="_blank" rel="noreferrer">完整报告</a>` : ""
         }</span>
-        <button type="button" class="quiz-next" data-quiz-next="1" title="快捷键：空格 / 回车 / →">下一题 →</button>
+        <span class="quiz-foot-actions">
+          <button type="button" class="ghost-btn" data-quiz-prev="1" title="快捷键：←">← 上一题</button>
+          <button type="button" class="quiz-next" data-quiz-next="1" title="快捷键：空格 / 回车 / →">下一题 →</button>
+        </span>
       </div>`
-    : `<div class="quiz-prompt">请点击上方手牌${nonDiscard.length ? "或下方动作按钮" : ""}选择你的打法</div>`;
+    : `<div class="quiz-foot">
+        <span class="quiz-prompt">请点击上方手牌${nonDiscard.length ? "或下方动作按钮" : ""}选择你的打法</span>
+        <span class="quiz-foot-actions">
+          <button type="button" class="ghost-btn" data-quiz-prev="1" title="快捷键：←">← 上一题</button>
+          <button type="button" class="ghost-btn" data-quiz-skip="1">跳过 →</button>
+        </span>
+      </div>`;
 
   host.innerHTML =
     barHtml +
@@ -1286,6 +1594,10 @@ export function renderDecisions(rows) {
       ? `<span class="dim">${fmt.date(game.startTime)} · ${roomName(game)} · ${game.rank}位</span>` +
         (game.reportUrl ? ` · <a href="${game.reportUrl}" target="_blank" rel="noreferrer">报告</a>` : "")
       : "";
+    const meldsHtml = renderMeldsHtml(d.fuuros);
+    const closedHtml = renderTiles(d.tehai, d.actual, d.expected);
+    const handHtml = meldsHtml ? `<div class="hand-line">${closedHtml}${meldsHtml}</div>` : closedHtml;
+    const candsHtml = renderCandidatesBar(d);
     return `<div class="decision-row">
       <div class="dec-head">
         <b>${kyokuName(d.kyoku, d.honba)} · 第 ${d.junme} 巡</b>
@@ -1293,11 +1605,16 @@ export function renderDecisions(rows) {
       </div>
       ${gMeta ? `<div class="dec-meta">${gMeta}</div>` : ""}
       ${renderContextBar(d)}
-      ${renderTiles(d.tehai, d.actual, d.expected)}
-      <div class="dec-actions">
-        <span class="actual">实际 ${d.actual}</span>
-        <span class="expected">建议 ${d.expected}</span>
-      </div>
+      ${handHtml}
+      ${candsHtml}
+      ${
+        candsHtml
+          ? ""
+          : `<div class="dec-actions">
+              <span class="actual">实际 ${formatActionText(d.actual)}</span>
+              <span class="expected">建议 ${formatActionText(d.expected)}</span>
+            </div>`
+      }
     </div>`;
   };
 
@@ -1536,14 +1853,20 @@ export function renderCurrentSegment(rows, opts = {}) {
   const entries = Object.entries(seg.rooms || {}).sort((a, b) => b[1] - a[1]);
   const roomName = entries.length > 1 ? "跨房间" : roomLabel(entries[0]?.[0], variant);
 
+  const isDemoteRisk = toDrop > 0 && start > 0 && cur < start * 0.6;
+  const warnBadge = isDemoteRisk
+    ? `<span class="seg-warn-badge">距掉段仅 ${fmt.int(toDrop)} pt · 注意保段</span>`
+    : "";
+
   host.innerHTML = `
     <div class="seg-head">
       <div class="seg-dan">${seg.label}</div>
       <div class="seg-room">${roomName} · ${seg.games} 局</div>
+      ${warnBadge}
     </div>
-    <div class="seg-current">${fmt.int(cur)} <small>段内分</small></div>
+    <div class="seg-current${isDemoteRisk ? " is-warn" : ""}">${fmt.int(cur)} <small>段内分</small></div>
     <div class="seg-track">
-      <div class="seg-fill" style="width:${pct}%"></div>
+      <div class="seg-fill${isDemoteRisk ? " is-warn" : ""}" style="width:${pct}%"></div>
       <div class="seg-tick seg-tick-start" style="left:${startPct}%" title="本段起点"></div>
       <div class="seg-now" style="left:${pct}%" title="当前 ${cur}"></div>
     </div>
@@ -1578,7 +1901,7 @@ export function threeDefaultRoom(data) {
   const rooms = data?.rooms || {};
   const games = data?.games || [];
   if (games.length) {
-    const ordered = [...games].sort((a, b) => (a.startTime < b.startTime ? 1 : a.startTime > b.startTime ? -1 : 0));
+    const ordered = games.toSorted((a, b) => (a.startTime < b.startTime ? 1 : a.startTime > b.startTime ? -1 : 0));
     const south = ordered.find((g) => rooms[g.room] && !String(g.room).endsWith(" East"));
     if (south) return south.room;
     const any = ordered.find((g) => rooms[g.room]);
@@ -1640,7 +1963,7 @@ function threeAll(data) {
     avgRank = weighted((r) => r.avgRank ?? null);
   }
 
-  const latest = [...games].sort((a, b) => (a.startTime < b.startTime ? 1 : a.startTime > b.startTime ? -1 : 0))[0];
+  const latest = games.toSorted((a, b) => (a.startTime < b.startTime ? 1 : a.startTime > b.startTime ? -1 : 0))[0];
   const cur = (latest && data.rooms?.[latest.room]) || rooms[0];
   const top = rooms.reduce(
     (a, r) => ((r.maxLevel?.id || 0) > (a?.maxLevel?.id || 0) ? r : a),
@@ -1682,7 +2005,7 @@ function threeGroups(t) {
           columns: 6,
           items: [
             ["和了率", threePct(e["和牌率"]), "", "", "和了局 ÷ 对局数。"],
-            ["放铳率", threePct(e["放铳率"]), "", "", "放铳局 ÷ 对局数。三家时放铳代价比四麻更重。"],
+            ["放铳率", threePct(e["放铳率"]), "", "neg", "放铳局 ÷ 对局数。三家时放铳代价比四麻更重。"],
             ["自摸率", threePct(e["自摸率"]), "", "", "自摸局 ÷ 和了局。"],
             ["立直率", threePct(e["立直率"]), "", "", "立直局 ÷ 对局数。"],
             ["副露率", threePct(e["副露率"]), "", "", "有鸣牌的局 ÷ 对局数。"],
@@ -1908,6 +2231,8 @@ export function renderThreeBaseline(data, room) {
   const tbody = document.getElementById("threeBaselineBody");
   const hint = document.getElementById("threeBaselineHint");
   const note = document.getElementById("threeBaselineNote");
+  const selectEl = document.getElementById("threeBaselineTarget");
+  const colHead = document.getElementById("threeBaselineColHead");
   if (!card || !tbody) return;
 
   const bl = data?.baseline;
@@ -1919,11 +2244,18 @@ export function renderThreeBaseline(data, room) {
   if (lvlId) {
     const major = Math.floor((lvlId % 10000) / 100);
     const minor = lvlId % 100;
-    const prefix = { 1: "Nv", 2: "Cl", 3: "Ex", 4: "Ms", 5: "St", 6: "Ce" }[major];
+    const prefix = { 1: "Nv", 2: "Ad", 3: "Ex", 4: "Ms", 5: "St", 6: "Cl" }[major];
     if (prefix) danCode = `${prefix}${minor}`;
   }
-  const b = bl?.rooms?.[baseRoomKey]?.[danCode];
-  if (!t || !b || pickRoom.endsWith(" East")) {
+  const roomObj = bl?.rooms?.[baseRoomKey];
+  if (!t || !roomObj || !danCode || !roomObj[danCode] || pickRoom.endsWith(" East")) {
+    card.hidden = true;
+    return;
+  }
+  const ownLabel = t.level?.label || baselineRankLabel(danCode);
+  const activeDan = syncBaselineSelect(selectEl, colHead, roomObj, danCode, ownLabel, "threeBaselineTarget");
+  const b = roomObj[activeDan];
+  if (!b) {
     card.hidden = true;
     return;
   }
@@ -1960,7 +2292,12 @@ export function renderThreeBaseline(data, room) {
       return `<tr><td>${label}</td><td>${show(a)}</td><td>${show(z)}</td><td class="${cls}">${delta}</td></tr>`;
     })
     .join("");
-  if (hint) hint.textContent = `${t.roomLabel || baseRoomKey} · ${t.level?.label || danCode}`;
+  const roomLbl = t.roomLabel || baseRoomKey;
+  if (hint) {
+    hint.textContent = activeDan !== danCode
+      ? `${roomLbl} · 本人 ${ownLabel} vs ${baselineRankLabel(activeDan)}`
+      : `${roomLbl} · ${ownLabel}`;
+  }
   if (note) {
     note.textContent =
       `本人 ${t.count || 0} 局 · 基准 ${fmt.int(b.matches || 0)} 局` +

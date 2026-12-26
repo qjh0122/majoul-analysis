@@ -140,9 +140,9 @@ python -m majoul reports
 python -m majoul decisions
 ```
 
-- 从同一份报告 JSON 的 `review.kyokus[].entries` 提取**全量** `is_equal = false` 的偏离写入 `mortal_decisions.csv`（含真实 EV/Q 值损失 `q_loss`、四维分类 `kind` 与场况上下文 `dora / jikaze / kyoku_rank / kyoku_score / opp_riichi`），同时写入巡目统计 `mortal_junme.csv` 与四维决策画像 `mortal_skills.csv`（何切 / 副露 / 立直 / 防守）。
+- 从同一份报告 JSON 的 `review.kyokus[].entries` 提取**全量** `is_equal = false` 的偏离写入 `mortal_decisions.csv`（含真实 EV/Q 值损失 `q_loss`、四维分类 `kind`、场况上下文 `dora / jikaze / kyoku_rank / kyoku_score / opp_riichi` 以及副露牌姿 `fuuros`、余牌 `tiles_left`、振听 `furiten`、Top 3 候选 `candidates`），同时写入巡目统计 `mortal_junme.csv` 与四维决策画像 `mortal_skills.csv`（含恶手数 `blunders` 与副露/立直方向偏差 `over_act / under_act`）。
 - 截断到每局 3 条（按 `q_loss` 优先排序）是在 `dataset` 阶段进前端载荷时做的，这样既控制载荷体积，又不影响全量巡目与四维画像统计口径。
-- 中断可续跑；报告 JSON 结构变化时加 `--refresh` 重取即可，不消耗额度。
+- 中断可续跑；报告 JSON 结构变化时加 `--refresh` 安全合并重取即可（仅覆盖未过期的成功对局，保留 404 过期历史行），不消耗额度。
 
 ### 2.7 段位基准（可选，不花钱）
 
@@ -153,7 +153,7 @@ python -m majoul baseline
 - 抓牌谱屋四麻（`amae-koromo.sapk.ch`）与三麻（`ikeda.sapk.ch`）`/statistics/data-by-rank` 的 Throne / Jade / Gold 南场表，
   写入 `web/data/baseline.json`（约 59 KB，含 `rooms` 与 `rooms3p`）。
 - 全是**聚合值**，没有玩家 ID 或牌谱链接，因此不涉及他人隐私，也不用抓别人的对局。
-- 报表按「主战房间 + 最近段位」自动对照；缺文件时该卡自动隐藏。
+- 报表默认按「主战房间 + 最近段位」对照，也可在卡片右上角切换更高目标段位对比；缺文件时该卡自动隐藏。
 
 ### 3. 出报表
 
@@ -195,9 +195,9 @@ data/<ID>/
 ├─ paipu_list_3p.csv    三麻清单：字段同上（来自 ikeda.sapk.ch）
 ├─ mortal_results.csv   评分：rating / match_rate / 决策数 / 报告链接
 ├─ mortal_stats.csv     牌效率：局数 / 和了 / 放铳（次与小局）/ 自摸 / 立直 / 副露 / 点数
-├─ mortal_decisions.csv 逐手偏离（全量）：巡目 / 手牌 / 实际 / 建议 / 置信度 / Q 损 / 决策分类
+├─ mortal_decisions.csv 逐手偏离（全量）：巡目 / 手牌 / 副露 / 候选分布 / 余牌与振听 / Q 损 / 决策分类
 ├─ mortal_junme.csv     巡目统计：每局各巡决策数 / 偏离数
-└─ mortal_skills.csv    四维决策画像：每局何切 / 副露 / 立直 / 防守决策数、一致数与 Q 损和
+└─ mortal_skills.csv    四维决策画像：每局何切 / 副露 / 立直 / 防守决策数、一致数、Q 损和、恶手数与方向偏差
 ```
 
 `data/`、`report.html`、`web/data/dataset.json` 都是本地产物，已被 `.gitignore` 排除。

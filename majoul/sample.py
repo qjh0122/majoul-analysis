@@ -38,9 +38,13 @@ FIELDS_DECISIONS = [
     "uuid", "kyoku", "honba", "junme", "tehai", "actual", "expected",
     "confidence", "q_loss", "kind", "shanten",
     "dora", "jikaze", "kyoku_rank", "kyoku_score", "opp_riichi",
+    "fuuros", "tiles_left", "furiten", "candidates",
 ]
 FIELDS_JUNME = ["uuid", "junme", "decisions", "deviations"]
-FIELDS_SKILLS = ["uuid", "kind", "decisions", "matches", "q_loss_sum"]
+FIELDS_SKILLS = [
+    "uuid", "kind", "decisions", "matches", "q_loss_sum",
+    "blunders", "over_act", "under_act",
+]
 TILES = ["1m", "2m", "3m", "4m", "5m", "6m", "7m", "8m", "9m", "1p", "3p", "4p", "6p", "7p", "2s", "4s", "5s", "7s", "8s", "E", "S", "W", "P", "F"]
 
 ROOMS = [("Jade", 0.82), ("Gold", 0.15), ("Throne", 0.03)]
@@ -161,27 +165,46 @@ def _fake_stats(rng: random.Random, rank: int, score: int) -> dict:
 
 def _fake_decisions(rng: random.Random, uuid: str) -> list[dict]:
     """造 3 条形态合理的偏离决策，仅用于跑通复盘视图。"""
+    sample_melds = ["pon:*P,P,P", "chi:*6m,5mr,7m", "pon:*E,E,E", "chi:*3p,2p,4p"]
     out = []
     for _ in range(3):
-        hand = rng.sample(TILES, 13)
+        junme = rng.randint(1, 18)
+        has_meld = junme >= 6 and rng.random() < 0.35
+        hand = rng.sample(TILES, 10 if has_meld else 13)
+        exp_tile, act_tile, alt_tile = rng.sample(hand, 3)
+        actual = f"打 {act_tile}"
+        expected = f"打 {exp_tile}"
+        conf = round(rng.uniform(0.72, 0.96), 4)
+        ql = round(rng.uniform(0.04, 0.42), 4)
+        shanten = rng.randint(0, 4)
+        p1 = round(conf * 100.0, 1)
+        rem = max(0.4, round(100.0 - p1, 1))
+        p2 = round(rem * 0.65, 1)
+        p3 = round(max(0.1, rem - p2), 1)
+        dq2 = round(-ql * 0.45, 3)
+        cands = f"{expected}|{p1:.1f}|0.000;打 {alt_tile}|{p2:.1f}|{dq2:.3f};{actual}|{p3:.1f}|{-ql:.3f}"
         out.append(
             {
                 "uuid": uuid,
                 "kyoku": rng.randint(0, 11),
                 "honba": rng.randint(0, 2),
-                "junme": rng.randint(1, 18),
+                "junme": junme,
                 "tehai": " ".join(hand),
-                "actual": f"打 {rng.choice(hand)}",
-                "expected": f"打 {rng.choice(hand)}",
-                "confidence": round(rng.uniform(0.72, 0.999), 4),
-                "q_loss": round(rng.uniform(0.04, 0.42), 4),
+                "actual": actual,
+                "expected": expected,
+                "confidence": conf,
+                "q_loss": ql,
                 "kind": (k := rng.choices(["heqie", "furo", "riichi", "defense"], weights=[0.55, 0.18, 0.12, 0.15])[0]),
-                "shanten": rng.randint(0, 4),
+                "shanten": shanten,
                 "dora": rng.choice(TILES),
                 "jikaze": rng.choice(["E", "S", "W", "N"]),
                 "kyoku_rank": rng.randint(1, 4),
                 "kyoku_score": rng.randrange(12000, 38000, 100),
                 "opp_riichi": rng.choice([1, 2]) if k == "defense" else rng.choices([0, 1], weights=[0.85, 0.15])[0],
+                "fuuros": rng.choice(sample_melds) if has_meld else "",
+                "tiles_left": max(2, 70 - junme * 4 + rng.randint(-2, 2)),
+                "furiten": 1 if (shanten == 0 and rng.random() < 0.12) else 0,
+                "candidates": cands,
             }
         )
     return out
@@ -282,8 +305,21 @@ def _fake_skills(rng: random.Random, uuid: str) -> list[dict]:
     for kind, lo, hi, acc in specs:
         d = rng.randint(lo, hi)
         m = min(d, max(0, round(d * (acc + rng.gauss(0, 0.08)))))
-        ql = round((d - m) * rng.uniform(0.05, 0.16), 4)
-        out.append({"uuid": uuid, "kind": kind, "decisions": d, "matches": m, "q_loss_sum": ql})
+        mis = d - m
+        ql = round(mis * rng.uniform(0.05, 0.16), 4)
+        bl = _pick(rng, mis, 0.25)
+        ov = _pick(rng, mis, 0.32) if kind in ("furo", "riichi") else 0
+        un = _pick(rng, max(0, mis - ov), 0.85) if kind in ("furo", "riichi") else 0
+        out.append({
+            "uuid": uuid,
+            "kind": kind,
+            "decisions": d,
+            "matches": m,
+            "q_loss_sum": ql,
+            "blunders": bl,
+            "over_act": ov,
+            "under_act": un,
+        })
     return out
 
 

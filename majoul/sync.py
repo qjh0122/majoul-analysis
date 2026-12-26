@@ -23,7 +23,18 @@ from pathlib import Path
 
 import requests
 
-from . import audit, batch, crawl, dataset, datasets, decisions, fetchcache, report, reports, three
+from . import (
+    audit,
+    batch,
+    crawl,
+    dataset,
+    datasets,
+    decisions,
+    fetchcache,
+    report,
+    reports,
+    three,
+)
 from .config import WEB_DIR, Settings
 
 _MODES_4P = {"16": "Throne", "15": "Throne East", "12": "Jade", "11": "Jade East", "9": "Gold", "8": "Gold East"}
@@ -154,6 +165,8 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
     if existing_dec and done_dec:
         if decisions.upgrade_header(out_dec, decisions.FIELDS):
             print("  逐手表头已原地升级（保留全部历史行）", flush=True)
+        if out_skills.exists() and decisions.upgrade_header(out_skills, decisions.SKILL_FIELDS):
+            print("  四维画像表头已原地升级（保留全部历史行）", flush=True)
     if (existing_dec and not done_dec) or (done_dec and not out_skills.exists()):
         out_dec.unlink(missing_ok=True)
         out_junme.unlink(missing_ok=True)
@@ -222,8 +235,17 @@ def _backfill(data_dir: Path, *, workers: int = 4) -> None:
                         for j, d, v in dc["junme"]
                     )
                     buf_skills.extend(
-                        {"uuid": uid, "kind": k, "decisions": d, "matches": m, "q_loss_sum": ql}
-                        for k, d, m, ql in dc.get("skills") or []
+                        {
+                            "uuid": uid,
+                            "kind": k,
+                            "decisions": d,
+                            "matches": m,
+                            "q_loss_sum": ql,
+                            "blunders": bl,
+                            "over_act": ov,
+                            "under_act": un,
+                        }
+                        for k, d, m, ql, bl, ov, un in dc.get("skills") or []
                     )
                     ok_dec += 1
                 if n % 50 == 0:

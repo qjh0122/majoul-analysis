@@ -44,13 +44,18 @@ FIELDS = [
     "uuid", "kyoku", "honba", "junme",
     "tehai", "actual", "expected", "confidence", "q_loss", "kind", "shanten",
     "dora", "jikaze", "kyoku_rank", "kyoku_score", "opp_riichi",
+    "fuuros", "tiles_left", "furiten", "candidates",
 ]
 # 巡目统计表：junme → 决策数 / 偏离数
 JUNME_FIELDS = ["uuid", "junme", "decisions", "deviations"]
-# 四维决策画像：kind → 决策数 / 一致数 / Q 损和
-SKILL_FIELDS = ["uuid", "kind", "decisions", "matches", "q_loss_sum"]
+# 四维决策画像：kind → 决策数 / 一致数 / Q 损和 / 恶手数(q_loss>=0.15) / 过鸣(过立) / 漏鸣(漏立)
+SKILL_FIELDS = [
+    "uuid", "kind", "decisions", "matches", "q_loss_sum",
+    "blunders", "over_act", "under_act",
+]
 SKILL_KINDS = ("heqie", "furo", "riichi", "defense")
 _CALL_TYPES = {"chi", "pon", "daiminkan", "kakan", "ankan"}
+BLUNDER_Q_LOSS = 0.15
 
 
 def action_text(action: dict) -> str:
@@ -179,6 +184,55 @@ def _classify(entry: dict, details: list[dict], opp_reached: bool, self_reached:
     return "heqie"
 
 
+def _encode_fuuros(fuuros: list[dict] | None) -> str:
+    """把 state.fuuros 压成紧凑字符串（如 ``pon:*P,P,P;chi:*6m,5mr,7m``），* 标记鸣入/加杠牌。"""
+    if not fuuros:
+        return ""
+    groups: list[str] = []
+    for f in fuuros:
+        if not isinstance(f, dict):
+            continue
+        t = (f.get("type") or "").strip()
+        if not t:
+            continue
+        pai = (f.get("pai") or "").strip()
+        consumed = [str(c).strip() for c in (f.get("consumed") or []) if str(c).strip()]
+        if t == "ankan":
+            tiles = consumed
+        elif t == "kakan":
+            prev_pai = (f.get("previous_pon_pai") or pai).strip()
+            if len(consumed) == 2 and pai and prev_pai:
+                tiles = [f"*{pai}", f"*{prev_pai}", *consumed]
+            elif pai:
+                tiles = [f"*{pai}", *consumed]
+            else:
+                tiles = consumed
+        else:
+            tiles = [f"*{pai}", *consumed] if pai else consumed
+        if tiles:
+            groups.append(f"{t}:{','.join(tiles)}")
+    return ";".join(groups)
+
+
+def _encode_candidates(details: list[dict] | None, top_n: int = 3) -> str:
+    """提取前 N 个候选动作的概率与相对首选 ΔQ（如 ``打 2p|85.0|0.000;打 4p|10.0|-0.600``）。"""
+    if not details:
+        return ""
+    best_q = details[0].get("q_value")
+    parts: list[str] = []
+    for item in details[:top_n]:
+        if not isinstance(item, dict):
+            continue
+        lbl = action_text(item.get("action") or {})
+        prob = round(float(item.get("prob") or 0.0) * 100.0, 1)
+        qv = item.get("q_value")
+        dq = round(float(qv) - float(best_q), 3) if (qv is not None and best_q is not None) else 0.0
+        if dq == 0:
+            dq = 0.0
+        parts.append(f"{lbl}|{prob:.1f}|{dq:.3f}")
+    return ";".join(parts)
+
+
 def derive(doc: dict) -> dict:
     """返回 ``{"deviations": [...], "junme": [...], "skills": [...]}``。
 
@@ -191,8 +245,8 @@ def derive(doc: dict) -> dict:
     deviations: list[dict] = []
     # 巡目 → [决策数, 偏离数]；决策数含未偏离的，否则算不出「率」
     tally: dict[int, list[int]] = {}
-    # 四维决策画像：kind → [决策数, 一致数, Q 损和]
-    skill_tally: dict[str, list] = {k: [0, 0, 0.0] for k in SKILL_KINDS}
+    # 四维决策画像：kind → [决策数, 一致数, Q损和, 恶手数, 过鸣/过立, 漏鸣/漏立]
+    skill_tally: dict[str, list] = {k: [0, 0, 0.0, 0, 0, 0] for k in SKILL_KINDS}
     contexts = _kyoku_contexts(doc, seat)
 
     for k_idx, kyoku in enumerate(review.get("kyokus") or []):
@@ -223,10 +277,30 @@ def derive(doc: dict) -> dict:
 
             loss = _q_loss(entry, details)
             sc[2] += loss
+            if loss >= BLUNDER_Q_LOSS:
+                sc[3] += 1
+            act_obj = entry.get("actual") or {}
+            exp_obj = entry.get("expected") or {}
+            act_t = act_obj.get("type") or ""
+            exp_t = exp_obj.get("type") or ""
+            if kind == "furo":
+                if (act_t in _CALL_TYPES) and (exp_t not in _CALL_TYPES):
+                    sc[4] += 1
+                elif (exp_t in _CALL_TYPES) and (act_t not in _CALL_TYPES):
+                    sc[5] += 1
+            elif kind == "riichi":
+                if act_t == "reach" and exp_t != "reach":
+                    sc[4] += 1
+                elif exp_t == "reach" and act_t != "reach":
+                    sc[5] += 1
+
             cell[1] += 1
             conf = float(details[0].get("prob") or 0)
-            tehai = ((entry.get("state") or {}).get("tehai") or [])
+            st_obj = entry.get("state") or {}
+            tehai = st_obj.get("tehai") or []
             dora_str = " ".join(m for t, m in dora_events if raw_junme >= t)
+            raw_tl = entry.get("tiles_left")
+            raw_ft = entry.get("at_furiten")
             deviations.append(
                 {
                     "uuid": "",  # 由调用方填
@@ -234,8 +308,8 @@ def derive(doc: dict) -> dict:
                     "honba": int(kyoku.get("honba") or 0),
                     "junme": junme,
                     "tehai": " ".join(tehai),
-                    "actual": action_text(entry.get("actual") or {}),
-                    "expected": action_text(entry.get("expected") or {}),
+                    "actual": action_text(act_obj),
+                    "expected": action_text(exp_obj),
                     "confidence": round(conf, 4),
                     "q_loss": loss,
                     "kind": kind,
@@ -245,11 +319,19 @@ def derive(doc: dict) -> dict:
                     "kyoku_rank": kctx["kyoku_rank"] if kctx else "",
                     "kyoku_score": kctx["kyoku_score"] if kctx else "",
                     "opp_riichi": opp_riichi,
+                    "fuuros": _encode_fuuros(st_obj.get("fuuros")),
+                    "tiles_left": int(raw_tl) if raw_tl is not None and str(raw_tl) != "" else "",
+                    "furiten": (1 if raw_ft else 0) if raw_ft is not None else "",
+                    "candidates": _encode_candidates(details),
                 }
             )
 
     junme = [[j, d, v] for j, (d, v) in sorted(tally.items()) if d > 0]
-    skills = [[k, d, m, round(ql, 4)] for k, (d, m, ql) in skill_tally.items() if d > 0]
+    skills = [
+        [k, d, m, round(ql, 4), bl, ov, un]
+        for k, (d, m, ql, bl, ov, un) in skill_tally.items()
+        if d > 0
+    ]
     return {"deviations": deviations, "junme": junme, "skills": skills}
 
 
@@ -392,8 +474,17 @@ def run(data_dir: Path, *, workers: int = 4, limit: int = 0, refresh: bool = Fal
                     for j, d, v in got["junme"]
                 )
                 skill_rows.extend(
-                    {"uuid": uuid, "kind": k, "decisions": d, "matches": m, "q_loss_sum": ql}
-                    for k, d, m, ql in got.get("skills") or []
+                    {
+                        "uuid": uuid,
+                        "kind": k,
+                        "decisions": d,
+                        "matches": m,
+                        "q_loss_sum": ql,
+                        "blunders": bl,
+                        "over_act": ov,
+                        "under_act": un,
+                    }
+                    for k, d, m, ql, bl, ov, un in got.get("skills") or []
                 )
                 ok += 1
             if n % 100 == 0:

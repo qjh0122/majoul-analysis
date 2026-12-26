@@ -128,6 +128,10 @@ def load_decisions(data_dir: Path) -> dict[str, list[dict]]:
                 "kyokuRank": to_int(row.get("kyoku_rank")),
                 "kyokuScore": to_int(row.get("kyoku_score")),
                 "oppRiichi": to_int(row.get("opp_riichi")) or 0,
+                "fuuros": (row.get("fuuros") or "").strip(),
+                "tilesLeft": to_int(row.get("tiles_left")),
+                "furiten": bool(to_int(row.get("furiten"))),
+                "candidates": (row.get("candidates") or "").strip(),
             }
         )
     return out
@@ -152,7 +156,7 @@ def load_junme(data_dir: Path) -> dict[str, list[list[int]]]:
 
 
 def load_skills(data_dir: Path) -> dict[str, dict[str, list]]:
-    """四维决策画像：``uuid → {kind: [决策数, 一致数, Q损和]}``。"""
+    """四维决策画像：``uuid → {kind: [决策数, 一致数, Q损和, (可选)恶手数, 过鸣/过立, 漏鸣/漏立]}``。"""
     out: dict[str, dict[str, list]] = {}
     for row in read_csv(data_dir / "mortal_skills.csv"):
         kind = (row.get("kind") or "").strip()
@@ -161,7 +165,15 @@ def load_skills(data_dir: Path) -> dict[str, dict[str, list]]:
         ql = to_float(row.get("q_loss_sum"))
         if not kind or not d:
             continue
-        out.setdefault(row["uuid"], {})[kind] = [d, m or 0, round(ql or 0.0, 4)]
+        bl = to_int(row.get("blunders"))
+        ov = to_int(row.get("over_act"))
+        un = to_int(row.get("under_act"))
+        if bl is not None:
+            out.setdefault(row["uuid"], {})[kind] = [
+                d, m or 0, round(ql or 0.0, 4), bl, ov or 0, un or 0,
+            ]
+        else:
+            out.setdefault(row["uuid"], {})[kind] = [d, m or 0, round(ql or 0.0, 4)]
     return out
 
 

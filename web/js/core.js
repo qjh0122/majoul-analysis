@@ -33,10 +33,16 @@ export const state = {
   reviewExpanded: false, // 全局恶手榜默认展示前 10 条，点按钮展开至 Top 30
   quizIdx: 0,
   quizOnlyWrong: false,
+  quizShuffle: false,
+  quizSeed: 1,
   quizPick: null,
   quizKey: null,
   quizTileIdx: null,
   skillTab: "profile",  // profile（四维画像） / trend（50 局滑动一致率走势）
+  divergeGoodExpanded: false,
+  divergeBadExpanded: false,
+  baselineTarget: "",
+  threeBaselineTarget: "",
 };
 
 export const charts = {};
@@ -143,20 +149,20 @@ export const mean = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.
 
 export const median = (arr) => {
   if (!arr.length) return null;
-  const s = [...arr].sort((a, b) => a - b);
+  const s = arr.toSorted((a, b) => a - b);
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
 export const stdev = (arr) => {
-  if (arr.length < 2) return 0;
+  if (arr.length < 2) return null;
   const m = mean(arr);
   return Math.sqrt(arr.reduce((a, b) => a + (b - m) ** 2, 0) / (arr.length - 1));
 };
 
 export const quantile = (arr, q) => {
   if (!arr.length) return null;
-  const s = [...arr].sort((a, b) => a - b);
+  const s = arr.toSorted((a, b) => a - b);
   const pos = (s.length - 1) * q;
   const lo = Math.floor(pos);
   const hi = Math.ceil(pos);

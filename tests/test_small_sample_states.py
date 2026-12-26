@@ -48,7 +48,7 @@ def test_empty_room_chart_does_not_draw_a_bare_baseline() -> None:
 
 def test_stats_card_separates_empty_filter_from_missing_backfill() -> None:
     block = VIEWS[VIEWS.index("export function renderStats") :]
-    head = block[: block.index("if (tabs) tabs.innerHTML = \"\"")]
+    head = block[: block.index("if (tabs) tabs.replaceChildren()")]
     # 三态：筛空了 / 这批对局没牌效率 / 整体没跑过 reports
     assert "当前筛选条件下没有对局" in head
     assert "没有牌效率数据" in head
@@ -92,12 +92,12 @@ def test_stable_cards_share_one_markup_between_variants() -> None:
 def test_baseline_deltas_are_not_coloured_on_small_samples() -> None:
     """红绿是结论。9 小局就把一位率差出 24pp，不能先上色再写「差值不可比」。"""
     assert "const comparable = t.kyoku >= 100;" in VIEWS
-    assert "if (comparable && dir !== \"none\"" in VIEWS
+    assert 'if (comparable && dir !== "none"' in VIEWS
 
 
 def test_avg_rank_footnote_does_not_judge_on_small_samples() -> None:
     block = VIEWS[VIEWS.index("export function renderKpis") :]
-    head = block[: block.index("document.getElementById(\"kpiGrid\")")]
+    head = block[: block.index('document.getElementById("kpiGrid")')]
     assert "SMALL_SAMPLE" in head
     assert "暂不比较" in head
 

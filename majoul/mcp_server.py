@@ -27,9 +27,29 @@ from typing import Any
 
 import numpy as np
 
-from . import __version__, audit, batch, crawl, dataset, datasets, rankpts, report, selfcheck, sync, three
+from . import (
+    __version__,
+    audit,
+    batch,
+    crawl,
+    dataset,
+    datasets,
+    rankpts,
+    report,
+    selfcheck,
+    sync,
+    three,
+)
 from .captcha import CaptchaError, YesCaptcha
-from .config import DATA_ROOT, ENV_FILE, REPORT_FILE, ROOT, WEB_DIR, Settings, read_dotenv
+from .config import (
+    DATA_ROOT,
+    ENV_FILE,
+    REPORT_FILE,
+    ROOT,
+    WEB_DIR,
+    Settings,
+    read_dotenv,
+)
 
 MCP_SCHEMA_VERSION = "2.0"
 JOBS_DIR = ROOT / "build" / "mcp_jobs"
@@ -302,6 +322,10 @@ def _read_full_decisions(data_dir: Path) -> dict[str, list[dict[str, Any]]]:
                     "kyokuRank": dataset.to_int(row.get("kyoku_rank")),
                     "kyokuScore": dataset.to_int(row.get("kyoku_score")),
                     "oppRiichi": dataset.to_int(row.get("opp_riichi")) or 0,
+                    "fuuros": (row.get("fuuros") or "").strip(),
+                    "tilesLeft": dataset.to_int(row.get("tiles_left")),
+                    "furiten": bool(dataset.to_int(row.get("furiten"))),
+                    "candidates": (row.get("candidates") or "").strip(),
                 }
             )
     return by_uuid
@@ -893,7 +917,7 @@ def _normalize_game_skills(skills_raw: dict[str, Any] | None) -> dict[str, dict[
             decs = int(vals[0] or 0)
             matches = int(vals[1] or 0)
             qloss = float(vals[2] or 0.0)
-            out[k] = {
+            item: dict[str, Any] = {
                 "label": SKILL_LABELS[k],
                 "decisions": decs,
                 "matches": matches,
@@ -901,6 +925,14 @@ def _normalize_game_skills(skills_raw: dict[str, Any] | None) -> dict[str, dict[
                 "avg_q_loss": round(qloss / decs, 4) if decs > 0 else None,
                 "total_q_loss": round(qloss, 3),
             }
+            if len(vals) >= 4 and vals[3] is not None:
+                bl = int(vals[3] or 0)
+                item["blunders"] = bl
+                item["blunder_rate_pct"] = _pct(bl, decs)
+            if len(vals) >= 6 and k in ("furo", "riichi"):
+                item["over_act"] = int(vals[4] or 0)
+                item["under_act"] = int(vals[5] or 0)
+            out[k] = item
         elif isinstance(vals, dict):
             out[k] = vals
     return out or None
@@ -1477,6 +1509,10 @@ def impl_get_game_review(
             parts.append(f"{d['kyokuRank']}位 {int(d['kyokuScore']):,}")
         if d.get("dora"):
             parts.append(f"宝牌指示 {d['dora']}")
+        if d.get("tilesLeft") is not None:
+            parts.append(f"余{int(d['tilesLeft'])}枚")
+        if d.get("furiten"):
+            parts.append("振听")
         if d.get("oppRiichi"):
             parts.append(f"{d['oppRiichi']}家立直")
         return f" ({' · '.join(parts)})" if parts else ""
@@ -1691,23 +1727,30 @@ def impl_get_diagnosis(
 
     # 1. 四维决策画像
     skill_totals: dict[str, list[float]] = {
-        k: [0.0, 0.0, 0.0] for k in ("heqie", "furo", "riichi", "defense")
+        k: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for k in ("heqie", "furo", "riichi", "defense")
     }
     for g in filtered:
         sk = g.get("skills") or {}
         for k, vals in sk.items():
             if k in skill_totals and isinstance(vals, list) and len(vals) >= 3:
-                skill_totals[k][0] += float(vals[0] or 0)
+                d_cnt = float(vals[0] or 0)
+                skill_totals[k][0] += d_cnt
                 skill_totals[k][1] += float(vals[1] or 0)
                 skill_totals[k][2] += float(vals[2] or 0)
+                if len(vals) >= 4 and vals[3] is not None:
+                    skill_totals[k][3] += d_cnt
+                    skill_totals[k][4] += float(vals[3] or 0)
+                if len(vals) >= 6:
+                    skill_totals[k][5] += float(vals[4] or 0)
+                    skill_totals[k][6] += float(vals[5] or 0)
 
     total_qloss_all = sum(v[2] for v in skill_totals.values())
     skills_summary: dict[str, Any] = {}
     weakest_kind: str | None = None
     worst_avg_qloss = -1.0
-    for k, (dec_cnt, match_cnt, qloss_sum) in skill_totals.items():
+    for k, (dec_cnt, match_cnt, qloss_sum, bl_decs, bl_cnt, ov_cnt, un_cnt) in skill_totals.items():
         avg_ql = round(qloss_sum / dec_cnt, 4) if dec_cnt > 0 else None
-        skills_summary[k] = {
+        entry_sk: dict[str, Any] = {
             "label": SKILL_LABELS[k],
             "decisions": int(dec_cnt),
             "matches": int(match_cnt),
@@ -1715,7 +1758,14 @@ def impl_get_diagnosis(
             "avg_q_loss": avg_ql,
             "total_q_loss": round(qloss_sum, 3),
             "q_loss_share_pct": _pct(qloss_sum, total_qloss_all) if total_qloss_all > 0 else None,
+            "blunders": int(bl_cnt) if bl_decs > 0 else None,
+            "blunder_decisions": int(bl_decs) if bl_decs > 0 else None,
+            "blunder_rate_pct": _pct(bl_cnt, bl_decs) if bl_decs > 0 else None,
         }
+        if k in ("furo", "riichi") and bl_decs > 0:
+            entry_sk["over_act"] = int(ov_cnt)
+            entry_sk["under_act"] = int(un_cnt)
+        skills_summary[k] = entry_sk
         if avg_ql is not None and dec_cnt >= 10 and avg_ql > worst_avg_qloss:
             worst_avg_qloss = avg_ql
             weakest_kind = k
