@@ -140,6 +140,7 @@ export function renderAll() {
 const THREE_VIEWS = { overview: "three", rank: "three-rank" };
 
 export function switchView(view, { push = false } = {}) {
+  if (state.variant === "3p" && !(view in THREE_VIEWS)) view = "overview";
   state.view = view;
   const target = state.variant === "3p" ? THREE_VIEWS[view] || "three" : view;
   document.querySelectorAll(".nav-item").forEach((b) => {
@@ -623,13 +624,15 @@ export function initFilters() {
       const btn = e.target.closest(".nav-item");
       if (!btn) return;
       const nextView = btn.dataset.view;
+      const isMobile = id === "mobileNav" || window.innerWidth <= 860 || window.matchMedia?.("(pointer: coarse)").matches;
       const run = () => {
         switchView(nextView, { push: true });
         renderAll();
         refreshCharts();
+        if (isMobile && window.scrollY > 40) window.scrollTo({ top: 0, behavior: "instant" });
       };
       const allowMotion = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      if (nextView !== state.view && allowMotion && typeof document.startViewTransition === "function") {
+      if (!isMobile && nextView !== state.view && allowMotion && typeof document.startViewTransition === "function") {
         document.startViewTransition(run);
       } else {
         run();

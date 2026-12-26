@@ -53,22 +53,24 @@
   </aside>
 
   <main class="main">
-    <div class="mobile-bar" id="mobileBar">
-      <div class="mobile-brand" id="mobileBrand">对局分析台</div>
-      <div class="mobile-bar-actions">
-        <button type="button" class="icon-btn" id="mobileFilterToggle" aria-expanded="false" aria-controls="filters">筛选</button>
-        <button type="button" class="icon-btn method-mobile" id="methodBtnMobile" commandfor="drawer" command="show-modal">口径</button>
-        <button type="button" class="icon-btn method-mobile" id="themeBtnMobile" aria-label="切换深色或浅色主题">深色</button>
+    <div class="mobile-header" id="mobileHeader">
+      <div class="mobile-bar" id="mobileBar">
+        <div class="mobile-brand" id="mobileBrand">对局分析台</div>
+        <div class="mobile-bar-actions">
+          <button type="button" class="icon-btn" id="mobileFilterToggle" aria-expanded="false" aria-controls="filters">筛选</button>
+          <button type="button" class="icon-btn method-mobile" id="methodBtnMobile" commandfor="drawer" command="show-modal">口径</button>
+          <button type="button" class="icon-btn method-mobile" id="themeBtnMobile" aria-label="切换深色或浅色主题">深色</button>
+        </div>
       </div>
+      <nav class="mobile-nav" id="mobileNav" aria-label="视图切换">
+        <button class="nav-item is-active" type="button" data-view="overview" aria-current="page">总览</button>
+        <button class="nav-item" type="button" data-view="trend">趋势</button>
+        <button class="nav-item" type="button" data-view="rank">段位</button>
+        <button class="nav-item" type="button" data-view="games">对局</button>
+        <button class="nav-item" type="button" data-view="review">复盘</button>
+        <button class="nav-item" type="button" data-view="diag">诊断</button>
+      </nav>
     </div>
-    <nav class="mobile-nav" id="mobileNav" aria-label="视图切换">
-      <button class="nav-item is-active" type="button" data-view="overview" aria-current="page">总览</button>
-      <button class="nav-item" type="button" data-view="trend">趋势</button>
-      <button class="nav-item" type="button" data-view="rank">段位</button>
-      <button class="nav-item" type="button" data-view="games">对局</button>
-      <button class="nav-item" type="button" data-view="review">复盘</button>
-      <button class="nav-item" type="button" data-view="diag">诊断</button>
-    </nav>
     <header class="toolbar">
       <div class="filters" id="filters">
         <!-- 侧栏在窄屏整块隐藏，四麻/三麻与数据集需在工具栏提供等价入口 -->

@@ -265,8 +265,8 @@ def main() -> int:
                     "return {"
                     "  sw: document.documentElement.scrollWidth,"
                     "  cw: document.documentElement.clientWidth,"
-                    "  navBlur: getComputedStyle(document.getElementById('mobileNav')).backdropFilter || "
-                    "           getComputedStyle(document.getElementById('mobileNav')).webkitBackdropFilter || ''"
+                    "  navBlur: getComputedStyle(document.getElementById('mobileHeader')).backdropFilter || "
+                    "           getComputedStyle(document.getElementById('mobileHeader')).webkitBackdropFilter || ''"
                     "}"
                 )
                 if metrics["sw"] > metrics["cw"] + 1:
@@ -300,11 +300,11 @@ def main() -> int:
                 driver.execute_script("window.scrollTo(0, 420)")
                 time.sleep(0.25)
                 nav_top = driver.execute_script(
-                    "return document.getElementById('mobileNav').getBoundingClientRect().top"
+                    "return document.getElementById('mobileBar').getBoundingClientRect().top"
                 )
                 if nav_top < sat - 1:
                     print(
-                        f"FAIL {label} 滚动吸顶后导航被灵动岛遮挡: top={nav_top} < sat={sat}"
+                        f"FAIL {label} 滚动吸顶后顶栏被灵动岛遮挡: top={nav_top} < sat={sat}"
                     )
                     return 1
                 driver.execute_script("window.scrollTo(0, 0)")
@@ -345,6 +345,29 @@ def main() -> int:
                     return 1
                 driver.execute_script("document.getElementById('drawerClose').click()")
                 time.sleep(0.2)
+                # 三麻移动端导航只允许露出「总览 / 段位」2 个 Tab（防止 pointer:coarse 覆盖 [hidden]）
+                has_3p = driver.execute_script(
+                    "const sw = document.getElementById('variantSwitchMobile'); return Boolean(sw && !sw.hidden);"
+                )
+                if has_3p:
+                    driver.execute_script(
+                        "document.querySelector('#variantSwitchMobile [data-variant=\"3p\"]')?.click()"
+                    )
+                    time.sleep(0.6)
+                    visible_tabs = driver.execute_script(
+                        "return [...document.querySelectorAll('#mobileNav .nav-item')]"
+                        ".filter(el => getComputedStyle(el).display !== 'none')"
+                        ".map(el => el.dataset.view);"
+                    )
+                    if visible_tabs != ["overview", "rank"]:
+                        print(
+                            f"FAIL {label} 三麻移动端导航露出了无效 Tab: {visible_tabs}"
+                        )
+                        return 1
+                    driver.execute_script(
+                        "document.querySelector('#variantSwitchMobile [data-variant=\"4p\"]')?.click()"
+                    )
+                    time.sleep(0.6)
             print(f"  移动端 {label}: 6 视图零溢出 + 磨砂导航 + 安全区校验 OK")
 
         driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
